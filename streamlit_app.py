@@ -26,7 +26,7 @@ from app.catalog import load_catalog  # noqa: E402
 from app.docgen import export_docx, generate_report, load_clues  # noqa: E402
 from app.docgen_structured import generate_structured_report  # noqa: E402
 from app.ingest import ingest_vehicle_usage, profile_vehicle_usage, vehicle_table_exists, vehicle_validation  # noqa: E402
-from app.llm import DEEPSEEK_API_KEY, LLMClient  # noqa: E402
+from app.llm import DEEPSEEK_API_KEY, LLMClient, probe_connection  # noqa: E402
 from app.p2_service import ask_p2, recommended_engine  # noqa: E402
 from app.rag import RegulationIndex, answer_question  # noqa: E402
 from app.regulation_admin import (  # noqa: E402
@@ -49,19 +49,21 @@ st.set_page_config(page_title="纪检监察数据智能辅助管理台", page_ic
 CSS = """
 <style>
 :root {
-  --ink: #1d1d1f;
-  --muted: #6e6e73;
-  --subtle: #86868b;
-  --line: #d2d2d7;
-  --hairline: #e8e8ed;
+  --ink: #102A43;
+  --muted: #4F6B87;
+  --subtle: #6B829B;
+  --line: #C9D9EB;
+  --hairline: #DCE8F5;
   --surface: #ffffff;
-  --bg: #f5f5f7;
-  --blue: #0071e3;
-  --blue-ink: #0066cc;
-  --blue-soft: #eaf4ff;
-  --green: #1a7f37;
-  --amber: #9a6700;
-  --red: #c0392b;
+  --bg: #F2F6FB;
+  --blue: #005BAC;
+  --blue-ink: #004A99;
+  --blue-deep: #00306B;
+  --blue-bright: #0066CC;
+  --blue-soft: #EAF3FC;
+  --green: #18794E;
+  --amber: #8A5A00;
+  --red: #C0392B;
 }
 html, body, [class*="css"] {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
@@ -69,7 +71,10 @@ html, body, [class*="css"] {
   -moz-osx-font-smoothing: grayscale;
 }
 .stApp, [data-testid="stAppViewContainer"] {
-  background: var(--bg);
+  background:
+    radial-gradient(1100px 520px at 92% -12%, rgba(0,102,204,.10), transparent 60%),
+    radial-gradient(900px 500px at 0% 20%, rgba(0,87,181,.05), transparent 55%),
+    linear-gradient(180deg, #FFFFFF 0%, var(--bg) 42%, #EDF4FC 100%);
   color: var(--ink);
 }
 [data-testid="stHeader"] { display: none !important; }
@@ -81,7 +86,7 @@ html, body, [class*="css"] {
 
 h1, h2, h3, h4 {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  color: var(--ink);
+  color: var(--blue-deep);
   font-weight: 700;
   letter-spacing: -0.025em;
 }
@@ -91,43 +96,42 @@ a { color: var(--blue-ink); }
 .stMarkdown h2 { font-size: 1.72rem; margin-top: 2.05rem; margin-bottom: .7rem; letter-spacing: -.03em; }
 .stMarkdown h3 { font-size: 1.36rem; margin-top: 1.9rem; margin-bottom: .65rem; letter-spacing: -.025em; }
 .stMarkdown h4 { font-size: 1.05rem; margin-top: 1.25rem; }
-.stMarkdown p, .stMarkdown li { color: #3a3a3c; line-height: 1.7; }
+.stMarkdown p, .stMarkdown li { color: #29445E; line-height: 1.7; }
 [data-testid="stCaptionContainer"] { color: var(--subtle); }
 [data-testid="stCaptionContainer"] p { font-size: .82rem; color: var(--subtle); }
-label, [data-testid="stWidgetLabel"] { color: #3a3a3c; }
-[data-testid="stWidgetLabel"] p { font-size: .84rem !important; font-weight: 600; color: #3a3a3c !important; }
+label, [data-testid="stWidgetLabel"] { color: #29445E; }
+[data-testid="stWidgetLabel"] p { font-size: .84rem !important; font-weight: 600; color: #29445E !important; }
 .stTooltipIcon button { color: var(--subtle); }
 
 /* Sidebar — frosted, light, roomy */
 [data-testid="stSidebar"] {
-  background: rgba(250, 250, 252, .90);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  background: #FFFFFF;
+  border-top: 4px solid var(--blue);
   border-right: 1px solid var(--hairline);
-  box-shadow: none;
+  box-shadow: 8px 0 26px rgba(0,47,108,.04);
 }
 [data-testid="stSidebar"] > div:first-child { background: transparent; }
 [data-testid="stSidebar"] .block-container { padding-top: 1.35rem; padding-left: 1.25rem; padding-right: 1.25rem; }
 [data-testid="stSidebar"] hr { border-color: var(--hairline); margin: 1.1rem 0; }
 [data-testid="stSidebar"] label, [data-testid="stSidebar"] p, [data-testid="stSidebar"] li { color: var(--ink); }
 [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p { color: var(--subtle); }
-.side-brand { font-size: 1.34rem; color: var(--ink); font-weight: 700; line-height: 1.28; letter-spacing: -.035em; }
-.side-sub { font-size: .72rem; color: var(--subtle); letter-spacing: .035em; margin-top: 5px; }
+.side-brand { font-size: 1.34rem; color: var(--blue-deep); font-weight: 700; line-height: 1.28; letter-spacing: -.035em; }
+.side-sub { font-size: .72rem; color: #577CA4; letter-spacing: .035em; margin-top: 5px; }
 .side-chip {
   display: inline-block;
   margin-top: 11px;
   padding: 5px 11px;
   border-radius: 999px;
-  background: #e8e8ed;
-  border: 0;
-  color: #3a3a3c;
+  background: #EAF3FF;
+  border: 1px solid #C9DDF2;
+  color: #174B8A;
   font-size: .7rem;
   font-weight: 600;
 }
 .side-status {
-  display: flex; align-items: center; gap: 8px;
-  background: rgba(255,255,255,.82);
-  border: 1px solid var(--hairline);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: #F7FAFE;
+  border: 1px solid var(--line);
   border-radius: 14px;
   padding: 10px 12px;
   color: #3a3a3c;
@@ -136,7 +140,7 @@ label, [data-testid="stWidgetLabel"] { color: #3a3a3c; }
 }
 .side-status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: 0 0 7px; }
 .side-status.warn .dot { background: #c28a19; }
-.side-status .model { color: var(--subtle); font-size: .73rem; margin-left: auto; }
+.side-status .model { color: #5E7892; font-size: .7rem; margin-left: auto; }
 
 /* Sidebar navigation as quiet pill list */
 [data-testid="stSidebar"] [data-testid="stRadioGroup"] { gap: 3px !important; }
@@ -148,15 +152,15 @@ label, [data-testid="stWidgetLabel"] { color: #3a3a3c; }
   cursor: pointer;
   transition: background .16s ease, color .16s ease;
 }
-[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover { background: #ececef; }
-[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] { background: #e6e6ea; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover { background: #F0F6FD; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] { background: #E7F1FD; box-shadow: inset 3px 0 0 var(--blue); }
 [data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div:first-child { display: none !important; }
 [data-testid="stSidebar"] [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] p {
   font-size: .92rem !important;
-  color: #3a3a3c !important;
+  color: #29445E !important;
   font-weight: 500;
 }
-[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] [data-testid="stMarkdownContainer"] p { color: var(--ink) !important; font-weight: 650; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] [data-testid="stMarkdownContainer"] p { color: #004A99 !important; font-weight: 650; }
 [data-testid="stSidebar"] [data-testid="stSelectbox"] input { font-weight: 500; }
 
 /* Inputs */
@@ -172,8 +176,8 @@ label, [data-testid="stWidgetLabel"] { color: #3a3a3c; }
   background: var(--surface) !important;
 }
 input, textarea, [data-testid="stTextInputField"] { color: var(--ink) !important; }
-input::placeholder, textarea::placeholder { color: #a1a1a6 !important; }
-[data-testid="stTextInputRootElement"]:focus-within, .react-aria-ComboBox:focus-within > div { border-color: var(--blue) !important; box-shadow: 0 0 0 3px rgba(0,113,227,.12) !important; }
+input::placeholder, textarea::placeholder { color: #90A7BF !important; }
+[data-testid="stTextInputRootElement"]:focus-within, .react-aria-ComboBox:focus-within > div { border-color: var(--blue) !important; box-shadow: 0 0 0 3px rgba(0,91,172,.12) !important; }
 
 /* Buttons — Apple-like pills */
 .stButton > button, .stDownloadButton > button {
@@ -186,21 +190,22 @@ input::placeholder, textarea::placeholder { color: #a1a1a6 !important; }
 }
 .stButton > button:active, .stDownloadButton > button:active { transform: scale(.985); }
 .stButton > button[kind="secondary"], .stDownloadButton > button {
-  background: rgba(255,255,255,.86) !important;
-  color: var(--ink) !important;
-  border: 1px solid var(--line) !important;
+  background: rgba(255,255,255,.9) !important;
+  color: var(--blue-ink) !important;
+  border: 1px solid #B9D1EB !important;
 }
 .stButton > button[kind="secondary"]:hover, .stDownloadButton > button:hover {
-  background: #ffffff !important;
-  border-color: #b8b8bf !important;
-  color: var(--ink) !important;
+  background: #F3F8FE !important;
+  border-color: var(--blue) !important;
+  color: var(--blue-deep) !important;
 }
 .stButton > button[kind="primary"] {
-  background: var(--blue) !important;
+  background: linear-gradient(180deg, #0A62B8 0%, #00509A 100%) !important;
   color: #ffffff !important;
-  border: 1px solid var(--blue) !important;
+  border: 1px solid #00509A !important;
 }
-.stButton > button[kind="primary"]:hover { background: #0077ed !important; border-color: #0077ed !important; color: #fff !important; }
+.stButton > button[kind="primary"]:hover { background: linear-gradient(180deg, #0755A2 0%, #003F82 100%) !important; border-color: #003F82 !important; color: #fff !important; }
+.stButton > button[kind="primary"] { box-shadow: 0 4px 12px rgba(0,87,181,.18) !important; }
 .stButton > button * , .stDownloadButton > button * { color: inherit !important; }
 .stButton > button[kind="tertiary"] { background: transparent !important; border: 0 !important; color: var(--blue-ink) !important; padding-left: .5rem !important; padding-right: .5rem !important; }
 .stButton > button[kind="tertiary"] * { color: var(--blue-ink) !important; }
@@ -210,106 +215,119 @@ input::placeholder, textarea::placeholder { color: #a1a1a6 !important; }
 [data-testid="stExpander"] details { border: 0 !important; background: transparent !important; }
 [data-testid="stExpander"] summary { padding: .72rem 1rem !important; font-weight: 500 !important; }
 [data-testid="stExpander"] summary p { font-size: .9rem !important; font-weight: 600 !important; color: var(--ink) !important; }
-[data-testid="stExpander"] summary:hover { background: #fafafc; }
+[data-testid="stExpander"] summary:hover { background: #F6FAFE; }
 [data-testid="stExpanderDetails"] { padding: .2rem 1rem .9rem !important; }
 .stTabs [data-baseweb="tab-list"] { gap: 1.3rem; border-bottom: 1px solid var(--hairline); }
 .stTabs [data-baseweb="tab"] { padding: 0 0 .55rem; color: var(--muted); font-weight: 500; }
-.stTabs [aria-selected="true"] { color: var(--ink) !important; font-weight: 650; }
+.stTabs [aria-selected="true"] { color: var(--blue-ink) !important; font-weight: 650; }
 .stTabs [data-baseweb="tab-highlight"] { background: var(--blue); height: 2px; }
 
 /* Alerts / metrics / dataframes */
-[data-testid="stAlert"] { border-radius: 16px !important; border: 1px solid var(--hairline) !important; background: var(--surface) !important; }
+[data-testid="stAlert"] { border-radius: 16px !important; border: 1px solid var(--line) !important; background: #F4F9FF !important; }
 [data-testid="stAlertContainer"] { background: transparent !important; border-radius: 14px; }
-[data-testid="stAlertContentInfo"], [data-testid="stAlertContentWarning"], [data-testid="stAlertContentSuccess"] { color: #3a3a3c !important; }
+[data-testid="stAlertContentInfo"], [data-testid="stAlertContentWarning"], [data-testid="stAlertContentSuccess"] { color: #29445E !important; }
 [data-testid="stMetric"] { background: transparent; border: 0; border-radius: 0; padding: 0; }
 [data-testid="stMetricLabel"] p { color: var(--muted) !important; font-size: .8rem !important; }
 [data-testid="stMetricValue"] { color: var(--ink) !important; font-weight: 650 !important; letter-spacing: -.02em; }
-[data-testid="stDataFrame"] { border: 1px solid var(--hairline) !important; border-radius: 16px !important; overflow: hidden; background: var(--surface); }
+[data-testid="stDataFrame"] { border: 1px solid var(--line) !important; border-radius: 14px !important; overflow: hidden; background: var(--surface); }
 [data-testid="stDataFrame"] * { font-size: .84rem; }
 [data-testid="stCodeBlock"] { border-radius: 14px !important; overflow: hidden; }
 
 /* Page hero — no plaque, just air and typography */
 .page-head {
   position: relative;
-  overflow: visible;
-  background: transparent;
-  color: var(--ink);
-  padding: 0 0 1.15rem;
-  border-radius: 0;
-  margin: 0 0 1.7rem;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  box-shadow: none;
+  overflow: hidden;
+  background:
+    radial-gradient(700px 260px at 92% -30%, rgba(255,255,255,.14), transparent 65%),
+    linear-gradient(118deg, #00306B 0%, #005BAC 55%, #0A6BCB 100%);
+  color: #FFFFFF;
+  padding: 26px 30px 24px;
+  border-radius: 24px;
+  margin: 0 0 22px;
+  border: 1px solid rgba(255,255,255,.14);
+  box-shadow: 0 14px 34px rgba(0,48,107,.18);
 }
-.page-head::after { display: none; }
-.page-head .kicker { font-size: .76rem; letter-spacing: .055em; color: var(--blue-ink); font-weight: 650; }
-.page-head h1 { color: var(--ink) !important; font-size: clamp(2.35rem, 3.3vw, 3.25rem); font-weight: 700; letter-spacing: -.04em; line-height: 1.08; margin: .42rem 0 .5rem; }
-.page-head p { color: var(--muted) !important; font-size: 1.02rem; line-height: 1.55; margin: 0; max-width: 780px; }
+.page-head::after {
+  content: "";
+  display: block;
+  position: absolute;
+  right: -80px;
+  top: -130px;
+  width: 330px;
+  height: 330px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.16);
+  box-shadow: 0 0 0 40px rgba(255,255,255,.04), 0 0 0 80px rgba(255,255,255,.03);
+}
+.page-head .kicker { font-size: .76rem; letter-spacing: .055em; color: #BFD9F7; font-weight: 650; }
+.page-head h1 { color: #FFFFFF !important; font-size: clamp(2.15rem, 3vw, 2.9rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.1; margin: .42rem 0 .45rem; }
+.page-head p { color: #E6F1FF !important; font-size: 1rem; line-height: 1.55; margin: 0; max-width: 780px; }
 
 /* Cards */
 .card {
   background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-top: 0;
-  border-radius: 22px;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--blue);
+  border-radius: 20px;
   padding: 22px 22px 20px;
   min-height: 195px;
-  box-shadow: 0 1px 2px rgba(0,0,0,.015);
+  box-shadow: 0 6px 18px rgba(0,47,108,.05);
 }
-.card h3 { margin: 0 0 7px; font-size: 1.32rem; color: var(--ink); letter-spacing: -.03em; }
-.card p { color: var(--muted); font-size: .9rem; line-height: 1.65; margin: 0; }
-.card .module-tag { font-size: .72rem; font-weight: 600; color: var(--blue-ink); letter-spacing: .03em; }
+.card h3 { margin: 0 0 7px; font-size: 1.32rem; color: #0B2D52; letter-spacing: -.03em; }
+.card p { color: #334E68; font-size: .9rem; line-height: 1.65; margin: 0; }
+.card .module-tag { font-size: .72rem; font-weight: 600; color: var(--blue); letter-spacing: .03em; }
 .kpi {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-left: 0;
-  border-radius: 20px;
+  background: linear-gradient(180deg, #FFFFFF 0%, #F8FBFF 100%);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--blue);
+  border-radius: 14px;
   padding: 17px 20px 16px;
-  box-shadow: none;
+  box-shadow: 0 4px 14px rgba(0,47,108,.04);
 }
-.kpi .label { color: var(--muted); font-size: .8rem; }
-.kpi .value { font-size: 2.1rem; font-weight: 650; color: var(--ink); letter-spacing: -.045em; line-height: 1.2; margin: 3px 0 1px; }
+.kpi .label { color: #496784; font-size: .8rem; }
+.kpi .value { font-size: 2.1rem; font-weight: 650; color: #003B73; letter-spacing: -.045em; line-height: 1.2; margin: 3px 0 1px; }
 .kpi.compact .value { font-size: 1.5rem; letter-spacing: -.025em; line-height: 1.35; }
-.kpi .note { color: var(--subtle); font-size: .74rem; }
+.kpi .note { color: #5E7892; font-size: .74rem; }
 .context-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .context-chip {
-  background: rgba(255,255,255,.7);
-  border: 1px solid var(--hairline);
+  background: #FFFFFF;
+  border: 1px solid var(--line);
   border-radius: 999px;
   padding: 6px 12px;
-  color: var(--muted);
+  color: #173A5E;
   font-size: .78rem;
-  box-shadow: none;
+  box-shadow: 0 2px 7px rgba(0,47,108,.04);
 }
-.context-chip b { color: #3a3a3c; font-weight: 600; }
+.context-chip b { color: var(--blue); font-weight: 600; }
 .status-panel {
   background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-left: 0;
-  border-radius: 18px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--blue);
+  border-radius: 12px;
   padding: 15px 18px;
-  color: #3a3a3c;
+  color: #173A5E;
   font-size: .86rem;
   line-height: 1.65;
+  box-shadow: 0 4px 14px rgba(0,47,108,.04);
 }
-.status-panel b { color: var(--ink); }
-.status-line { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid #f0f0f2; }
+.status-panel b { color: var(--blue-deep); }
+.status-line { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px dashed #E3EDF8; }
 .status-line:last-child { border-bottom: 0; }
 .status-line .ok { color: var(--green); font-weight: 600; }
 .status-line .warn { color: var(--amber); font-weight: 600; }
 .note-box {
-  background: rgba(255,255,255,.72);
-  border: 1px solid var(--hairline);
-  border-left: 0;
-  border-radius: 16px;
+  background: #EAF3FF;
+  border: 1px solid #BFD5EF;
+  border-left: 4px solid var(--blue);
+  border-radius: 12px;
   padding: 12px 15px;
-  color: #5b5b60 !important;
+  color: #163A5F !important;
   font-size: .83rem;
   line-height: 1.65;
 }
-.note-box b { color: #3a3a3c; }
+.note-box b { color: #0B3766; }
 .flow { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin: 8px 0 18px; }
-.flow .node { background:var(--surface); border:1px solid var(--hairline); border-radius:12px; padding:9px 12px; font-size:.78rem; color:#3a3a3c; box-shadow:none; }
+.flow .node { background:var(--surface); border:1px solid #C9DDF2; border-radius:10px; padding:9px 12px; font-size:.78rem; color:#173A5E; box-shadow:0 2px 7px rgba(0,47,108,.04); }
 .flow .arrow { color:var(--blue-ink); font-weight:700; }
 .footer-note { color: var(--subtle); font-size:.76rem; line-height:1.55; margin-top:14px; }
 
@@ -325,20 +343,20 @@ input::placeholder, textarea::placeholder { color: #a1a1a6 !important; }
 .st-key-global_more { position: fixed !important; top: 1.13rem !important; right: 2.1rem !important; left: auto !important; width: fit-content !important; min-width: 0 !important; max-width: none !important; z-index: 1000; }
 .st-key-global_more > div { width: auto !important; }
 .st-key-global_more [data-testid="stPopoverButton"] {
-  background: rgba(255,255,255,.78) !important;
+  background: rgba(255,255,255,.92) !important;
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
-  border: 1px solid rgba(0,0,0,.09) !important;
+  border: 1px solid rgba(0,48,107,.14) !important;
   border-radius: 999px !important;
-  color: var(--ink) !important;
+  color: var(--blue-deep) !important;
   min-height: 2.1rem !important;
   padding: .28rem .8rem !important;
-  box-shadow: 0 2px 12px rgba(0,0,0,.045);
+  box-shadow: 0 4px 14px rgba(0,47,108,.08);
   font-size: .82rem !important;
   font-weight: 500 !important;
 }
-.st-key-global_more [data-testid="stPopoverButton"]:hover { background: #ffffff !important; border-color: rgba(0,0,0,.16) !important; }
-.st-key-global_more [data-testid="stPopoverButton"] * { color: var(--ink) !important; }
+.st-key-global_more [data-testid="stPopoverButton"]:hover { background: #F7FAFE !important; border-color: rgba(0,48,107,.26) !important; }
+.st-key-global_more [data-testid="stPopoverButton"] * { color: var(--blue-deep) !important; }
 .menu-caption { font-size: .7rem; color: var(--subtle); letter-spacing: .04em; padding: 2px 2px 6px; }
 [data-testid="stPopoverBody"] [data-testid="stButton"] button,
 [data-testid="stPopoverBody"] [data-testid="stDownloadButton"] button {
@@ -356,11 +374,11 @@ input::placeholder, textarea::placeholder { color: #a1a1a6 !important; }
   box-shadow: none !important;
 }
 [data-testid="stPopoverBody"] [data-testid="stButton"] button:hover,
-[data-testid="stPopoverBody"] [data-testid="stDownloadButton"] button:hover { background: #f5f5f7 !important; }
+[data-testid="stPopoverBody"] [data-testid="stDownloadButton"] button:hover { background: #EEF5FD !important; }
 [data-testid="stPopoverBody"] button p { text-align: left; }
 [data-testid="stPopoverBody"] [data-testid="stButton"] button > div,
 [data-testid="stPopoverBody"] [data-testid="stDownloadButton"] button > div { justify-content: flex-start !important; width: 100%; }
-[data-testid="stPopoverBody"] { border-radius: 18px !important; overflow: hidden; box-shadow: 0 16px 48px rgba(0,0,0,.14) !important; padding: 8px !important; background: #ffffff !important; }
+[data-testid="stPopoverBody"] { border-radius: 18px !important; overflow: hidden; box-shadow: 0 16px 48px rgba(0,47,108,.16) !important; padding: 8px !important; background: #ffffff !important; }
 
 /* Loading */
 @keyframes loading-spin { to { transform: rotate(360deg); } }
@@ -370,25 +388,25 @@ input::placeholder, textarea::placeholder { color: #a1a1a6 !important; }
   align-items: flex-start;
   gap: 14px;
   background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
   padding: 19px 22px;
   margin: 12px 0;
 }
 .loading-ring {
   width: 22px; height: 22px; flex: 0 0 22px;
   border-radius: 50%;
-  border: 2.5px solid #e5e5ea;
+  border: 2.5px solid #D6E4F2;
   border-top-color: var(--blue);
   animation: loading-spin .75s linear infinite;
   margin-top: 1px;
 }
 .loading-copy { flex: 1; min-width: 0; }
-.loading-title { color: var(--ink); font-size: .9rem; font-weight: 600; margin-bottom: 11px; }
+.loading-title { color: var(--blue-deep); font-size: .9rem; font-weight: 600; margin-bottom: 11px; }
 .loading-sub { color: var(--subtle); font-size: .76rem; margin-top: 9px; }
 .skeleton-line {
   height: 9px; border-radius: 6px; margin-bottom: 7px;
-  background: linear-gradient(90deg, #f5f5f7 25%, #ececf0 37%, #f5f5f7 63%);
+  background: linear-gradient(90deg, #EDF4FC 25%, #E2EEFA 37%, #EDF4FC 63%);
   background-size: 420px 100%;
   animation: loading-shimmer 1.45s ease-in-out infinite;
 }
@@ -404,6 +422,42 @@ input::placeholder, textarea::placeholder { color: #a1a1a6 !important; }
   font-size: .86rem;
 }
 [data-testid="stSpinner"] svg { color: var(--blue); }
+
+/* Feedback notices — calm BOCOM blue-white with semantic accents */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 16px;
+  margin: 12px 0;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.notice-icon {
+  width: 22px; height: 22px; flex: 0 0 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+  font-size: .78rem; font-weight: 700; line-height: 1;
+  color: #fff; margin-top: 1px;
+}
+.notice-body { flex: 1; min-width: 0; }
+.notice-title { font-size: .9rem; font-weight: 650; color: var(--ink); margin-bottom: 2px; }
+.notice-detail { font-size: .84rem; color: #4d637a; line-height: 1.62; }
+.notice-hint { font-size: .78rem; color: #698099; margin-top: 4px; line-height: 1.55; }
+.notice-success { background: #F2FAF5; border-color: #BFE1CF; }
+.notice-success .notice-icon { background: #1C7C49; }
+.notice-success .notice-title { color: #155C36; }
+.notice-error { background: #FFF8F7; border-color: #F0D2CD; }
+.notice-error .notice-icon { background: #B83A2E; }
+.notice-error .notice-title { color: #8D2A21; }
+.notice-warning { background: #FFFBF2; border-color: #F0E0BD; }
+.notice-warning .notice-icon { background: #AA6A12; }
+.notice-warning .notice-title { color: #7E520E; }
+.notice-info { background: #F1F7FE; border-color: #C8DDF3; }
+.notice-info .notice-icon { background: var(--blue); }
+.notice-info .notice-title { color: var(--blue-deep); }
+.st-key-page_error, .st-key-notice_error { margin: 0; }
 
 /* Responsive */
 @media (max-width: 900px) {
@@ -464,7 +518,7 @@ def go_vehicle_query() -> None:
     st.session_state["nav"] = "数据问答"
 
 
-SYSTEM_VERSION = "V2.1"
+SYSTEM_VERSION = "V2.2"
 PROVIDER_LABELS = {"ollama": "本地 Ollama", "deepseek": "DeepSeek API", "offline": "离线模式"}
 
 
@@ -504,6 +558,67 @@ def loading_state(title: str, detail: str = "请稍候，完成后会自动显�
         yield slot
     finally:
         slot.empty()
+
+
+NOTICE_ICONS = {"success": "✓", "error": "!", "warning": "!", "info": "i"}
+
+
+def notice_html(kind: str, title: str, detail: str = "", hint: str = "") -> str:
+    kind = kind if kind in NOTICE_ICONS else "info"
+    parts = [
+        f"<div class='notice notice-{kind}' role='status'>",
+        f"<div class='notice-icon' aria-hidden='true'>{NOTICE_ICONS[kind]}</div>",
+        "<div class='notice-body'>",
+        f"<div class='notice-title'>{escape(title)}</div>",
+    ]
+    if detail:
+        parts.append(f"<div class='notice-detail'>{escape(detail).replace(chr(10), '<br/>')}</div>")
+    if hint:
+        parts.append(f"<div class='notice-hint'>{escape(hint).replace(chr(10), '<br/>')}</div>")
+    parts.append("</div></div>")
+    return "".join(parts)
+
+
+def notice(kind: str, title: str, detail: str = "", hint: str = "") -> None:
+    st.markdown(notice_html(kind, title, detail, hint), unsafe_allow_html=True)
+
+
+def technical_detail(raw: object, label: str = "查看技术详情（管理员）") -> None:
+    text = str(raw or "").strip()
+    if not text:
+        return
+    low = text.lower()
+    markers = (
+        "traceback", "error", "exception", "timeout", "connection", "http", "sql", "json",
+        "duckdb", "binder", "catalog", "parser", "no such file", "not found", "unsupported",
+        "invalid", "不支持的", "未声明", "字段", "查询计划", "校验未通过", "未能解析",
+    )
+    if len(text) <= 200 and not any(m in low for m in markers):
+        return
+    with st.expander(label, expanded=False):
+        st.code(text[:4000], language="text")
+
+
+def friendly_error_text(raw: object, default: str = "操作没有完成，请稍后重试。") -> str:
+    """将异常/底层报错收敛为业务用户可读的提示；原始信息只放在管理员详情区。"""
+    msg = str(raw or "").strip()
+    low = msg.lower()
+    if not msg:
+        return default
+    if any(x in low for x in ("connection", "connect", "无法连接", "connection error", "connectionrefused")):
+        return "服务连接失败，请检查网络或模型服务状态后重试。"
+    if any(x in low for x in ("timed out", "timeout", "超时")):
+        return "服务响应超时，请稍后重试。"
+    if any(x in low for x in ("401", "403", "unauthorized", "authentication", "api key", "鉴权")):
+        return "接口鉴权失败，请联系管理员检查配置。"
+    if any(x in low for x in ("429", "rate limit", "quota", "额度")):
+        return "接口请求过于频繁或额度不足，请稍后重试。"
+    if any(x in low for x in ("traceback", "binder error", "catalog error", "parser error", "duckdb", "sql 语法", "syntax error", "jsondecode", "validation error")):
+        return default
+    # 业务校验信息（如“操作人不能为空”）本身已是中文且短，可直接保留。
+    if len(msg) <= 220 and "\n" not in msg:
+        return msg
+    return default
 
 
 def more_menu() -> None:
@@ -575,8 +690,8 @@ with st.sidebar:
         if "0.5b" in llm.model.lower():
             st.caption("当前为轻量 0.5B 模型：适合基础操作；复杂任务建议使用 3B 或 DeepSeek API。")
     else:
-        st.markdown("<div class='side-status warn'><span class='dot'></span>模型不可用</div>", unsafe_allow_html=True)
-        st.caption(llm.detail)
+        st.markdown("<div class='side-status warn'><span class='dot'></span>模型服务未就绪</div>", unsafe_allow_html=True)
+        st.caption("可切换“离线模式”继续使用基础功能，或联系管理员检查模型配置。")
     if DEEPSEEK_API_KEY:
         st.caption("DeepSeek API 已配置，可在上方切换使用。")
 
@@ -709,7 +824,8 @@ elif nav == "法规检索":
     try:
         index = get_index()
     except Exception as exc:
-        st.error(f"法规库暂时不可用：{exc}")
+        notice("error", "法规库暂时不可用", friendly_error_text(exc), "请刷新页面重试；如仍无法加载，请联系系统管理员。")
+        technical_detail(exc)
         st.stop()
 
     if "p1_query" not in st.session_state:
@@ -747,24 +863,33 @@ elif nav == "法规检索":
 
     result = st.session_state.get("p1_result")
     if result:
-        provider_badge = "badge-green" if result.get("used_llm") else "badge-gray"
-        provider_text = (
-            f"智能回答 · {PROVIDER_LABELS.get(result.get('provider'), result.get('provider'))}"
-            if result.get("used_llm")
-            else "法规检索结果"
-        )
-        st.markdown(f"### 参考回答 <span class='badge {provider_badge}'>{provider_text}</span>", unsafe_allow_html=True)
-        st.markdown(result.get("answer") or "")
-        if result.get("warning"):
-            st.info(result["warning"])
         hits = result.get("hits") or []
-        if hits:
+        if not hits:
+            notice("info", "未找到相关法规", "系统没有检索到与当前问题匹配的法规条文。", "请尝试更具体的关键词，或把“法规范围”改为“全部法规”后重试。")
+        else:
+            used_llm = bool(result.get("used_llm"))
+            notice(
+                "success",
+                "法规检索完成",
+                f"已找到 {len(hits)} 条相关法规条文，" + ("并由模型生成参考回答。" if used_llm else "以下展示检索到的法规原文。"),
+                "引用编号对应下方“法规原文”；请结合原文和官方最新文本核对后使用。",
+            )
+            provider_badge = "badge-green" if used_llm else "badge-gray"
+            provider_text = (
+                f"智能回答 · {PROVIDER_LABELS.get(result.get('provider'), result.get('provider'))}"
+                if used_llm
+                else "法规检索结果"
+            )
+            st.markdown(f"### 参考回答 <span class='badge {provider_badge}'>{provider_text}</span>", unsafe_allow_html=True)
+            st.markdown(result.get("answer") or "")
+            if result.get("warning"):
+                notice("warning", "引用提示", result["warning"])
             st.markdown("### 法规原文（`[编号]` 对应参考回答中的引用）")
             for h in hits:
                 with st.expander(f"[{h.index}] 《{h.short_title}》{h.article_no}", expanded=(h.index <= 2)):
                     st.write(h.text)
                     st.caption(f"来源：{h.title}　·　{h.source_url}")
-        st.caption("提示：检索结果可能包含相似但并非直接适用的条文，请以官方最新文本和人工判断为准。")
+            st.caption("提示：检索结果可能包含相似但并非直接适用的条文，请以官方最新文本和人工判断为准。")
 
 # ----------------------------------------------------------------------------
 # 数据问答
@@ -831,9 +956,13 @@ elif nav == "数据问答":
     result = st.session_state.get("p2_result")
     if result:
         if result.get("error"):
-            st.error(result["error"])
+            query_error = friendly_error_text(result["error"], "这次未能完成查询，请稍后重试。")
+            query_hint = "请输入具体问题，或从上方“常用问题”中选择后填入。" if "请输入问题" in query_error else "可以换一种问法，或选择“常用问题”；如仍无法完成，请联系系统管理员。"
+            notice("error", "查询未完成", query_error, query_hint)
+            technical_detail(result.get("error_detail"))
         if result.get("warning"):
-            st.info(result["warning"])
+            notice("warning", "查询说明", result["warning"])
+            technical_detail(result.get("warning_detail"), label="查看提示详情（管理员）")
         if result.get("sql"):
             method = result.get("method")
             method_labels = {
@@ -844,10 +973,17 @@ elif nav == "数据问答":
             }
             label = method_labels.get(method, method or "查询")
             badge = "badge-green" if method == "semantic_llm" else ("badge-amber" if method == "curated_example" else "badge-blue")
+            df = result.get("df")
+            if df is not None and not df.empty:
+                notice("success", "查询成功", f"已返回 {len(df)} 行结果，本次通过“{label}”完成。", "请核对数据来源与口径；需要查看查询过程时，可展开“查看查询过程（高级）”。")
+            elif df is not None:
+                if "法规" in (question or "") or "法条" in (question or ""):
+                    notice("info", "未找到相关记录", "当前没有符合条件的法规内容变更记录。", "“最近新增/修改的法规条文”只统计“内容管理”中产生的变更记录；系统初始导入的 827 条不计入新增。请先到“内容管理”新增或修改一条法条，再回到这里重试。")
+                else:
+                    notice("info", "未找到符合条件的数据", "当前查询没有返回记录。", "可以放宽筛选条件或换一种问法后重试。")
             st.markdown(f"### 查询结果 <span class='badge {badge}'>{label}</span>", unsafe_allow_html=True)
             if result.get("source_note"):
                 st.caption(f"数据来源：{result['source_note']}")
-            df = result.get("df")
             if df is not None and not df.empty:
                 st.dataframe(df, width="stretch", hide_index=True)
                 numeric_cols = df.select_dtypes(include="number").columns.tolist()
@@ -870,13 +1006,6 @@ elif nav == "数据问答":
                     mime="text/csv",
                     key="p2_download",
                 )
-            elif df is not None:
-                st.warning("未找到符合条件的数据。")
-                if "法规" in (question or "") or "法条" in (question or ""):
-                    st.caption(
-                        "“最近新增/修改的法规条文”只统计“内容管理”中产生的变更记录；系统初始导入的 827 条不计入新增。"
-                        "请先到“内容管理”新增或修改一条法条，再回到这里重试。"
-                    )
             with st.expander("查看查询过程（高级）", expanded=False):
                 if result.get("plan"):
                     st.markdown("**查询计划**")
@@ -951,7 +1080,8 @@ elif nav == "文书起草":
         try:
             index = get_index()
         except Exception as exc:
-            st.error(f"法规库暂时不可用：{exc}")
+            notice("error", "法规库暂时不可用", friendly_error_text(exc), "请刷新页面重试；如仍无法加载，请联系系统管理员。")
+            technical_detail(exc)
             st.stop()
         with loading_state("正在起草报告草稿…", "请稍候，完成后会显示报告、内容核验和引用法规。"):
             p3_result = (
@@ -969,11 +1099,16 @@ elif nav == "文书起草":
 
     result = st.session_state.get("p3_result")
     if result:
-        badge = "badge-green" if result.get("used_llm") else "badge-gray"
-        badge_label = "智能起草 + 内容核验" if result.get("used_llm") else "标准模板"
+        used_llm = bool(result.get("used_llm"))
+        badge = "badge-green" if used_llm else "badge-gray"
+        badge_label = "智能起草 + 内容核验" if used_llm else "标准模板"
+        if used_llm:
+            notice("success", "报告草稿已生成", "已使用智能起草，并完成事实与法规依据的关联校验。", "请查看下方“内容核验”和“引用法规”，结合原始材料核对后使用。")
+            if result.get("warning"):
+                st.caption(result["warning"])
+        else:
+            notice("info", "已使用标准模板生成", result.get("warning") or "当前未使用智能起草，已使用标准模板生成报告草稿。", "仍请核对事实、证据与法规依据后使用。")
         st.markdown(f"### 报告草稿 <span class='badge {badge}'>{badge_label}</span>", unsafe_allow_html=True)
-        if result.get("warning"):
-            st.info(result["warning"])
         report = result["report"]
         with st.container(border=True):
             st.markdown(report)
@@ -1036,6 +1171,10 @@ elif nav == "线索核查":
 
     total_rows = sum(len(df) for df in results.values())
     active_rules = sum(1 for df in results.values() if not df.empty)
+    if total_rows:
+        notice("success", "线索筛查完成", f"已完成规则筛查，共命中 {total_rows} 条，涉及 {active_rules} 类规则。", "请结合原始材料逐条核实；规则命中不等于违纪违法。")
+    else:
+        notice("info", "线索筛查完成", "本次未发现命中记录。", "可以重新筛查，或确认数据范围与规则配置。")
     k1, k2, k3 = st.columns(3)
     with k1:
         st.markdown(kpi("规则命中记录", f"{total_rows}", "三类规则合计，含同一记录被多条规则命中的情况"), unsafe_allow_html=True)
@@ -1080,7 +1219,7 @@ elif nav == "线索核查":
         df = results.get(rule["id"], pd.DataFrame())
         with tab:
             if df.empty:
-                st.info("未命中。")
+                st.caption("该规则暂无命中记录。")
             else:
                 st.dataframe(df, width="stretch", hide_index=True)
                 st.download_button(
@@ -1115,9 +1254,11 @@ elif nav == "线索核查":
         log_activity("线索核查", "生成核查提示", "成功", f"方式：{'模型生成' if ai_result.get('used_llm') else '标准模板'}")
     ai = st.session_state.get("p4_ai")
     if ai:
+        if ai.get("used_llm"):
+            notice("success", "核查提示已生成", "已根据规则命中统计生成核查提示。", "以下内容仅作辅助参考，请逐条核对原始记录。")
+        else:
+            notice("info", "已生成标准核查提示", ai.get("warning") or "当前未调用模型，已使用标准提示。", "结果仅作辅助参考，请核对原始记录。")
         st.markdown(ai["text"])
-        if ai.get("warning"):
-            st.info(ai["warning"])
     else:
         st.markdown(deterministic_brief(results))
         if "0.5b" in (llm.model or "").lower():
@@ -1149,6 +1290,9 @@ elif nav == "数据资产":
         "数据资产",
         "查看数据目录、字段和质量信息，接入新数据表并核对查询结果。",
     )
+    if st.session_state.get("asset_flash"):
+        flash = st.session_state.pop("asset_flash")
+        notice(flash.get("kind", "success"), flash.get("title", "操作成功"), flash.get("detail", ""))
     catalog = load_catalog()
     datasets = catalog.get("datasets", [])
     public_count = sum(1 for d in datasets if d.get("sensitivity") == "公开")
@@ -1199,7 +1343,7 @@ elif nav == "数据资产":
                 st.caption("维护入口：内容管理 → 修改法条 / 新增法条 / 新增法规；发布后检索结果立即更新。")
                 st.button("去内容管理", key="asset_go_content", on_click=set_widget, args=("nav", "内容管理"))
     else:
-        st.info("数据目录为空。请先完成数据接入。")
+        notice("info", "数据目录为空", "当前还没有登记任何数据资产。", "请先完成数据接入。")
 
     st.markdown("### 新增数据表：公务用车使用记录")
     st.markdown(
@@ -1209,7 +1353,8 @@ elif nav == "数据资产":
     try:
         profile_df, metrics, checks = profile_vehicle_usage()
     except Exception as exc:
-        st.error(f"数据源不可用：{exc}")
+        notice("error", "数据源不可用", friendly_error_text(exc, "无法读取待接入的数据文件，请稍后重试。"), "请确认数据文件存在且格式正确；如仍无法读取，请联系系统管理员。")
+        technical_detail(exc)
     else:
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("记录数", metrics["rows"])
@@ -1228,26 +1373,33 @@ elif nav == "数据资产":
 
         exists = vehicle_table_exists()
         if exists:
-            st.success("公务用车使用记录已接入当前工作区，并登记到数据资产目录。")
+            notice("success", "数据已接入", "公务用车使用记录已接入当前工作区，并登记到数据资产目录。", "可在下方查看查询验证结果，或前往“数据问答”查询相关指标。")
             st.markdown("**查询验证：按用途统计用车次数与里程**")
             try:
                 st.dataframe(vehicle_validation(), width="stretch", hide_index=True)
             except Exception as exc:
-                st.warning(f"查询验证失败：{exc}")
+                notice("warning", "查询验证失败", friendly_error_text(exc, "接入已完成，但查询验证暂时失败。"), "请点击“重新接入”重试；如仍失败，请联系系统管理员。")
+                technical_detail(exc)
             st.caption("接入后可在“数据问答”中尝试：各车辆的行驶里程合计、周末用车次数最多的3辆车、各用途的用车次数。")
             st.button("去数据问答验证", key="asset_go_p2_vehicle", on_click=go_vehicle_query)
         else:
-            st.info("当前尚未接入公务用车使用记录。点击下方按钮完成接入。")
+            notice("info", "尚未接入公务用车使用记录", "当前工作区还没有这张数据表。", "点击下方“执行接入”即可完成接入与查询验证。")
 
         if st.button("重新接入" if exists else "执行接入", type="primary", key="asset_ingest_btn"):
             try:
                 with loading_state("正在检查数据并写入当前工作区…", "请稍候，完成后会显示查询验证结果。"):
                     summary = ingest_vehicle_usage()
                 st.session_state["asset_ingest_result"] = summary
-                st.success("接入完成：公务用车使用记录已写入当前工作区，并更新数据资产目录。")
+                rows = summary.get("metrics", {}).get("rows", "")
+                st.session_state["asset_flash"] = {
+                    "kind": "success",
+                    "title": "数据接入成功",
+                    "detail": f"公务用车使用记录已写入当前工作区（{rows} 条），并已更新数据资产目录。",
+                }
                 st.rerun()
             except Exception as exc:
-                st.error(f"接入失败：{exc}")
+                notice("error", "数据接入未完成", friendly_error_text(exc, "数据接入过程中出现异常，请稍后重试。"), "如多次失败，请联系系统管理员并提供操作时间。")
+                technical_detail(exc)
         if st.session_state.get("asset_ingest_result"):
             summary = st.session_state["asset_ingest_result"]
             st.caption(f"最近一次接入：{summary.get('metrics', {}).get('rows', '')} 条；重复接入会刷新该数据表，不影响其他数据。")
@@ -1264,12 +1416,12 @@ elif nav == "内容管理":
     try:
         stats = content_stats()
     except Exception as exc:
-        st.error(f"法规内容库未初始化：{exc}")
-        st.caption("可运行 `.venv/bin/python scripts/init_regulation_db.py` 初始化；run.sh 启动时会自动执行。")
+        notice("error", "法规内容库暂时不可用", friendly_error_text(exc, "无法读取法规内容，请稍后重试。"), "如为首次部署，请联系系统管理员初始化数据服务；刷新页面无效时请提供操作时间。")
+        technical_detail(exc)
         st.stop()
 
     if st.session_state.get("cm_flash"):
-        st.success(st.session_state.pop("cm_flash"))
+        notice("success", "操作成功", st.session_state.pop("cm_flash"), "变更已生效，可在“变更记录”中查看版本；需要时可回滚。")
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -1301,13 +1453,13 @@ elif nav == "内容管理":
     if action == "修改法条":
         st.markdown("### 修改 / 停用法条")
         if not doc_ids:
-            st.info("暂无可维护的法规，请先到“新增法规”创建。")
+            notice("info", "暂无可维护的法规", "当前没有可编辑的法规目录。", "请先到“新增法规”创建法规。")
         else:
             doc_id = st.selectbox("选择法规", doc_ids, format_func=lambda d: doc_labels.get(d, d), key="cm_edit_doc")
             search = st.text_input("筛选条号或关键词", key="cm_edit_search", placeholder="例如：处分种类 / 第一百五十八条")
             arts = list_articles(doc_id, search or "", include_retired=True)
             if arts.empty:
-                st.info("未找到匹配的法条，请调整关键词或切换法规。")
+                notice("info", "未找到匹配的法条", "当前筛选条件下没有法条。", "请调整关键词或切换法规后重试。")
             else:
                 aid_labels = {}
                 for r in arts.itertuples(index=False):
@@ -1332,7 +1484,7 @@ elif nav == "内容管理":
                         unsafe_allow_html=True,
                     )
                     if art["status"] == "retired":
-                        st.warning("该法条已停用，不会出现在法规检索和文书引用中；可填写变更说明后点击“恢复该法条”。")
+                        notice("warning", "该法条已停用", "停用的法条不会出现在法规检索和文书引用中。", "填写变更说明后，可点击“恢复该法条”重新启用。")
                     new_no = st.text_input("条号", value=art["article_no"], key=f"cm_edit_no_{aid}")
                     new_text = st.text_area("法条正文", value=art["text"], height=230, key=f"cm_edit_text_{aid}")
                     reason = st.text_input(
@@ -1352,7 +1504,8 @@ elif nav == "内容管理":
                                 with loading_state("正在保存修改并更新内容…"):
                                     update_article(aid, new_no, new_text, reason, operator)
                             except Exception as exc:
-                                st.error(f"保存失败：{exc}")
+                                notice("error", "保存未完成", friendly_error_text(exc, "修改没有保存成功，请稍后重试。"), "请检查填写内容；原内容不会被覆盖。")
+                                technical_detail(exc)
                             else:
                                 get_index.clear()
                                 get_counts.clear()
@@ -1365,7 +1518,8 @@ elif nav == "内容管理":
                                     with loading_state("正在停用法条并更新内容…"):
                                         set_article_status(aid, "retired", reason, operator)
                                 except Exception as exc:
-                                    st.error(f"停用失败：{exc}")
+                                    notice("error", "停用未完成", friendly_error_text(exc, "停用操作没有完成，请稍后重试。"), "原法条状态没有被改变。")
+                                    technical_detail(exc)
                                 else:
                                     get_index.clear()
                                     get_counts.clear()
@@ -1377,7 +1531,8 @@ elif nav == "内容管理":
                                     with loading_state("正在恢复法条并更新内容…"):
                                         set_article_status(aid, "active", reason, operator)
                                 except Exception as exc:
-                                    st.error(f"恢复失败：{exc}")
+                                    notice("error", "恢复未完成", friendly_error_text(exc, "恢复操作没有完成，请稍后重试。"), "原法条状态没有被改变。")
+                                    technical_detail(exc)
                                 else:
                                     get_index.clear()
                                     get_counts.clear()
@@ -1396,7 +1551,7 @@ elif nav == "内容管理":
     elif action == "新增法条":
         st.markdown("### 新增法条")
         if not doc_ids:
-            st.info("暂无可维护的法规，请先到“新增法规”创建。")
+            notice("info", "暂无可维护的法规", "当前没有可编辑的法规目录。", "请先到“新增法规”创建法规。")
         else:
             doc_id = st.selectbox("所属法规", doc_ids, format_func=lambda d: doc_labels.get(d, d), key="cm_add_doc")
             existing = list_articles(doc_id, include_retired=True)
@@ -1413,7 +1568,8 @@ elif nav == "内容管理":
                     with loading_state("正在发布新法条并更新内容…"):
                         add_article(doc_id, an, at, reason, operator)
                 except Exception as exc:
-                    st.error(f"新增失败：{exc}")
+                    notice("error", "新增未完成", friendly_error_text(exc, "新法条没有发布成功，请稍后重试。"), "请检查条号是否重复、正文是否为空；修改后再次提交。")
+                    technical_detail(exc)
                 else:
                     get_index.clear()
                     get_counts.clear()
@@ -1441,7 +1597,8 @@ elif nav == "内容管理":
                 with loading_state("正在发布新法规并更新内容…"):
                     add_document(nd_id, nd_title, nd_short, nd_url, nd_note, nd_no, nd_text, reason, operator)
             except Exception as exc:
-                st.error(f"新增法规失败：{exc}")
+                notice("error", "法规发布未完成", friendly_error_text(exc, "新法规没有发布成功，请稍后重试。"), "请检查法规编码、名称、条号等填写内容；修改后再次提交。")
+                technical_detail(exc)
             else:
                 get_index.clear()
                 get_counts.clear()
@@ -1452,7 +1609,7 @@ elif nav == "内容管理":
         st.markdown("### 变更记录与回滚")
         logs = recent_changes(limit=40)
         if logs.empty:
-            st.info("暂无变更记录。")
+            notice("info", "暂无变更记录", "当前还没有法规内容变更的历史记录。", "发布或修改一条法条后，变更记录会显示在这里。")
         else:
             display = logs.copy()
             display["编号"] = display["change_id"].astype(int)
@@ -1506,7 +1663,8 @@ elif nav == "内容管理":
                         with loading_state("正在回滚变更并更新内容…"):
                             rollback_change(int(cid), rop)
                     except Exception as exc:
-                        st.error(f"回滚失败：{exc}")
+                        notice("error", "回滚未完成", friendly_error_text(exc, "回滚操作没有完成，请稍后重试。"), "当前内容保持不变；如多次失败，请联系系统管理员。")
+                        technical_detail(exc)
                     else:
                         get_index.clear()
                         get_counts.clear()
@@ -1550,6 +1708,28 @@ elif nav == "模型服务":
         "切换后，后续查询和起草会使用新的服务。"
     )
     st.caption(f"当前状态：{llm.detail}")
+
+    st.markdown("### 接口连通性检查")
+    st.markdown("点击下方按钮，向当前模型服务发送一次最小请求，确认接口是否可用；检查结果会显示成功或失败原因。")
+    if st.button("测试当前模型连接", key="model_probe_btn"):
+        with loading_state("正在测试模型接口…", "请稍候，正在向当前模型发送一次最小请求。"):
+            probe = probe_connection(llm)
+        probe["mode"] = mode_map[mode_label]
+        st.session_state["model_probe"] = probe
+        log_activity(
+            "模型服务",
+            "测试模型连接",
+            "成功" if probe.get("ok") else "失败",
+            f"{probe.get('title', '连通性检查')} · {probe.get('detail', '')[:100]}",
+        )
+    probe_result = st.session_state.get("model_probe")
+    if probe_result and probe_result.get("mode") == mode_map[mode_label]:
+        if probe_result.get("ok"):
+            kind = "success" if probe_result.get("used_llm") else "info"
+            hint = "当前服务可用于后续查询与生成。" if probe_result.get("used_llm") else "可继续使用本地检索、预置查询和标准模板。"
+            notice(kind, probe_result.get("title", "接口连接成功"), probe_result.get("detail", ""), hint)
+        else:
+            notice("error", probe_result.get("title", "接口连接失败"), probe_result.get("detail", ""), "可以切换到“离线模式”继续使用基础功能，或检查模型服务配置后重试。")
 
     st.markdown("### 服务说明")
     st.markdown(
@@ -1600,7 +1780,9 @@ elif nav == "使用帮助":
         "- **如何新增数据表**：进入“数据资产”，在“新增数据表”区域完成质检、接入与查询验证。\n"
         "- **如何新增/修改法条**：进入“内容管理”，选择“新增法规 / 新增法条 / 修改法条”。\n"
         "- **右上角“更多”菜单能做什么**：重新加载本页、使用帮助、下载用户使用手册（PDF）。\n"
-        "- **需要录屏时怎么办**：系统不内置录屏入口，请使用操作系统自带录屏工具（macOS 可用 Shift+Command+5 或 QuickTime Player）。"
+        "- **需要录屏时怎么办**：系统不内置录屏入口，请使用操作系统自带录屏工具（macOS 可用 Shift+Command+5 或 QuickTime Player）。\n"
+        "- **页面上的绿色或红色提示是什么意思**：绿色表示操作成功；红色表示未完成，下方会说明原因和建议，管理员可展开“查看技术详情”排查。\n"
+        "- **如何确认模型接口正常**：进入“模型服务”，点击“测试当前模型连接”；成功会显示“接口连接成功”和响应耗时，失败会给出原因建议。"
     )
     st.caption("管理员可查阅项目 documents/技术方案与架构设计.md，了解系统架构、模型与数据接口及部署要求。")
 

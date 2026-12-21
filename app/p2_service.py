@@ -48,12 +48,14 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
         "method": None,
         "plan": None,
         "warning": None,
+        "warning_detail": None,
         "source_note": None,
         "error": None,
+        "error_detail": None,
         "attempts": None,
     }
     if not question:
-        result["error"] = "请输入问题。"
+        result["error"] = "请输入问题后再查询。"
         return result
 
     ex = match_example(question)
@@ -68,14 +70,15 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
                 "df": df,
                 "method": "curated_example",
                 "source_note": _source_note(ex["sql"]),
-                "warning": "该问题属于明细查询，已使用预置查询。",
             })
             return result
         except Exception as exc:
-            result["warning"] = f"示例 SQL 执行失败：{exc}。"
+            result["error"] = "预置查询暂时无法执行，请稍后重试或联系管理员。"
+            result["error_detail"] = str(exc)
+            return result
     if row_level and engine in ("auto", "semantic"):
         result["error"] = (
-            "这个问题需要明细或记录级查询，当前常用问题中暂无匹配。"
+            "这个问题需要明细或记录级查询，当前常用问题中没有匹配项。"
             "请换一种问法，或选择“高级 SQL（实验）”。"
         )
         return result
@@ -83,9 +86,9 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
     # 领域守卫：法规内容不属于补贴/采购/公车语义领域，避免模型把问题强行映射成无关统计。
     if ex is None and engine != "free" and is_pure_regulation_question(question):
         result["error"] = (
-            "当前“数据问答”支持已配置的指标统计（补贴发放、政府采购、公务用车），法规条文不适合用这些指标统计。"
-            "法规全文请在“法规检索”中查询；“最近新增的法规条文”“最近修改的法规条文”可在“常用问题”中查看；"
-            "如需自由探索，请选择“高级 SQL（实验）”。"
+            "这个问题属于法规内容，不能按补贴、采购或公务用车指标统计。"
+            "请在“法规检索”中查询法规全文；如需查“最近新增/修改的法规条文”，请使用“常用问题”。"
+            "如需自由探索，可选择“高级 SQL（实验）”。"
         )
         return result
 
@@ -101,12 +104,12 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
                 "plan": sem.get("plan"),
                 "attempts": sem.get("attempts"),
                 "source_note": _source_note(sql),
-                "warning": "已按指标口径完成查询；请核对结果与数据来源。",
             })
             return result
         semantic_error = sem.get("error") or "未能按指标口径理解该问题。"
         if engine == "semantic":
-            result["error"] = f"未能按指标口径完成查询：{semantic_error}"
+            result["error"] = "未能按指标口径完成查询。可以换一种问法，或改用“常用问题”。"
+            result["error_detail"] = semantic_error
             result["attempts"] = sem.get("attempts")
             return result
 
@@ -120,10 +123,11 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
                     "method": "curated_example",
                     "source_note": _source_note(ex["sql"]),
                     "warning": (
-                        f"未能按指标口径完成：{semantic_error}；已使用预置查询。"
+                        "按指标口径未得到可用结果，已使用常用问题返回。"
                         if semantic_error
-                        else "已使用预置查询。"
+                        else None
                     ),
+                    "warning_detail": semantic_error if semantic_error else None,
                 })
                 return result
             except Exception as exc:
@@ -133,24 +137,21 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
         free = ask_sql(question, llm=llm, prefer_llm=True)
         if free.get("df") is not None:
             method = "curated_example" if free.get("method") == "curated_example" else "free_sql_llm"
+            warning = "已使用高级 SQL 返回结果，请核对数据来源与口径。" if method == "free_sql_llm" else None
             result.update({
                 "sql": free.get("sql"),
                 "df": free.get("df"),
                 "method": method,
                 "source_note": free.get("source_note"),
-                "warning": (
-                    ("未能按指标口径完成：" + semantic_error + "；" if semantic_error else "")
-                    + (free.get("warning") or "查询语句由模型生成，请核对结果与数据来源。")
-                ),
+                "warning": warning,
+                "warning_detail": semantic_error or free.get("warning"),
             })
             return result
         semantic_error = (semantic_error or "") + " " + (free.get("error") or "")
 
     if engine == "curated":
-        result["error"] = "暂无匹配的常用问题。"
+        result["error"] = "常用问题中没有匹配项。请尝试其他问法，或选择“智能问答”。"
     else:
-        result["error"] = (
-            ("未能按指标口径完成：" + semantic_error + "。" if semantic_error else "")
-            + "未能完成查询，请尝试调整问题、使用常用问题，或联系管理员检查数据服务。"
-        )
+        result["error"] = "这次未能完成查询。请换一种问法、尝试常用问题，或稍后重试。"
+        result["error_detail"] = semantic_error
     return result

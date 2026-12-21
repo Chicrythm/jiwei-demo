@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -23,6 +24,73 @@ Provider = Literal["auto", "ollama", "deepseek", "offline"]
 
 class LLMUnavailable(RuntimeError):
     pass
+
+
+def _friendly_llm_error(exc: Exception, service: str) -> str:
+    """把底层网络/接口异常转成面向业务用户的提示，不把堆栈和内部 URL 直接抛到界面。"""
+    name = type(exc).__name__
+    status = getattr(exc, "status_code", None)
+    response = getattr(exc, "response", None)
+    if status is None and response is not None:
+        status = getattr(response, "status_code", None)
+    text = str(exc).lower()
+    if "authentication" in name.lower() or "permission" in name.lower() or status in (401, 403):
+        return f"{service}鉴权失败，请联系管理员检查 API 配置。"
+    if "ratelimit" in name.lower() or "quota" in text or status == 429:
+        return f"{service}请求过于频繁或额度不足，请稍后重试。"
+    if "notfound" in name.lower() or status == 404:
+        return f"未找到{service}的指定模型，请联系管理员检查模型配置。"
+    if "timeout" in name.lower() or "timed out" in text or "timeout" in text:
+        return f"{service}响应超时，请稍后重试。"
+    if "connection" in name.lower() or "connect" in text or isinstance(exc, requests.ConnectionError):
+        return f"无法连接{service}，请检查服务是否已启动，或切换到离线模式。"
+    if status and 500 <= int(status) < 600:
+        return f"{service}暂时不可用，请稍后重试。"
+    return f"{service}暂时不可用，请稍后重试或切换到离线模式。"
+
+
+def probe_connection(client: "LLMClient", timeout: int = 30) -> dict:
+    """对当前模型服务做一次最小的真实调用，用于管理台“测试连接”。"""
+    if client.provider == "offline":
+        return {
+            "ok": True,
+            "title": "离线模式已启用",
+            "detail": "当前不调用模型服务；本地检索、预置查询和标准模板仍可使用。",
+            "latency_ms": 0,
+            "used_llm": False,
+        }
+    started = time.perf_counter()
+    try:
+        client.chat(
+            [{"role": "user", "content": "请只回复：连接正常"}],
+            temperature=0.0,
+            max_tokens=12,
+            timeout=timeout,
+        )
+        latency = int((time.perf_counter() - started) * 1000)
+        return {
+            "ok": True,
+            "title": "接口连接成功",
+            "detail": f"{client.model} 已响应，耗时约 {latency} 毫秒。",
+            "latency_ms": latency,
+            "used_llm": True,
+        }
+    except LLMUnavailable as exc:
+        return {
+            "ok": False,
+            "title": "接口连接失败",
+            "detail": str(exc),
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+            "used_llm": False,
+        }
+    except Exception:
+        return {
+            "ok": False,
+            "title": "接口连接失败",
+            "detail": "模型服务暂时不可用，请稍后重试或切换到离线模式。",
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+            "used_llm": False,
+        }
 
 
 @dataclass
@@ -122,10 +190,10 @@ class LLMClient:
             r.raise_for_status()
             content = r.json().get("message", {}).get("content", "").strip()
             if not content:
-                raise LLMUnavailable("本地模型返回为空。")
+                raise LLMUnavailable("本地模型未返回内容，请稍后重试。")
             return content
         except requests.RequestException as exc:
-            raise LLMUnavailable(f"本地 Ollama 调用失败：{exc}") from exc
+            raise LLMUnavailable(_friendly_llm_error(exc, "本地 Ollama")) from exc
 
     def _chat_deepseek(
         self,
@@ -153,7 +221,7 @@ class LLMClient:
             )
             content = (resp.choices[0].message.content or "").strip()
             if not content:
-                raise LLMUnavailable("DeepSeek API 返回为空。")
+                raise LLMUnavailable("DeepSeek API 未返回内容，请稍后重试。")
             return content
         except Exception as exc:
-            raise LLMUnavailable(f"DeepSeek API 调用失败：{exc}") from exc
+            raise LLMUnavailable(_friendly_llm_error(exc, "DeepSeek API")) from exc
