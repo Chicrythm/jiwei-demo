@@ -97,3 +97,9 @@ Streamlit 单页（streamlit_app.py）
 | 运维 | 定时刷新、质量监控、容量与延迟监控、模型/规则变更回归、备份恢复、应急回滚；先影子模式，再开放语义问数和文书辅助。 |
 
 详细操作、截图与模拟接入结果见 `docs/系统使用指南.docx` / `.pdf` 第 9、10 章；页面内也可从“使用指南”下载。
+
+## 7. 内容维护与 DuckDB 写入侧（V1.4）
+
+法规检索的“新增法规/法条、修改、停用、回滚”改由管理台“内容维护”完成：DuckDB 的 `regulation_documents`、`regulation_articles`、`regulation_change_log` 保存内容主记录与版本；保存后自动重建 `regulations.jsonl`、meta 与 BM25，P1/P3 立即生效。`run_demo.sh` 启动时调用 `scripts/init_regulation_db.py` 幂等同步。
+
+当前 DuckDB 写入侧适合**单机、低并发演示**。正式多用户内容运营建议：PostgreSQL/SQLite 等承担写入、审批与生效日期，DuckDB 作为只读分析/索引副本；增加 SSO/RBAC、双人复核、定时发布与正式审计。详见 `docs/content-maintenance.md`。

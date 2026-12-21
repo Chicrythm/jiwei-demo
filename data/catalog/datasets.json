@@ -11,14 +11,15 @@
       "sensitivity": "公开",
       "status": "已上线",
       "owner": "演示数据组",
-      "updated_at": "2026-12-18",
-      "quality": "7 部法规逐条解析；原文快照可追溯",
+      "updated_at": "2026-12-21",
+      "quality": "DuckDB 内容主库逐条管理；保存自动重建 BM25；原文快照可追溯",
       "fields": [
         "doc_id",
         "title",
         "short_title",
         "source_url",
         "article_no",
+        "article_index",
         "text"
       ],
       "use": "法规检索、引用核对"

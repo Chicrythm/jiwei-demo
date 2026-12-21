@@ -47,6 +47,9 @@ if [[ ! -f data/processed/regulations.jsonl || ! -f data/processed/jiwei_demo.du
   "$PY" scripts/build_db.py
 fi
 
+# 法规内容主库（DuckDB）初始化；若已初始化则以 DuckDB 为准同步检索索引。
+"$PY" scripts/init_regulation_db.py
+
 OLLAMA_BIN="${OLLAMA_BIN:-}"
 if [[ -z "$OLLAMA_BIN" ]]; then
   if command -v ollama >/dev/null 2>&1; then

@@ -2,13 +2,14 @@
 
 一个**本地可运行、可演示、可追溯、以中文为主**的管理台演示版，演示大模型如何辅助纪检监察日常的四个业务环节，并把数据资产、模型服务和操作指引放入同一个产品化工作区。
 
-## 产品化重构（V1.3）
+## 产品化重构（V1.3 → V1.4）
 
 - **中文为主**：页面标题、导航、品牌、按钮和说明文案统一为中文，不提供多语言切换；SQL、QueryPlan、DuckDB、Ollama 等技术术语保留原词。
 - **工作台**：从“总览”升级为任务型工作台，包含 5 个 KPI、4 个快捷入口、最近操作、系统状态和推荐流程。
 - **数据资产**：查看数据目录、字段、质量与血缘；提供可重复的“新表接入模拟”（CSV → 质检 → DuckDB → 数据目录 → 语义扩展 → 验收）。
 - **模型与接口**：集中展示本地 Ollama、DeepSeek API、离线兜底状态、语义问数数据流与内网部署清单。
 - **使用指南**：页面内可下载 Word/PDF 使用说明书，并提供快速开始与常见问题。
+- **内容维护（V1.4）**：DuckDB 法规内容主库 + 在线新增/修改/停用法条 + 变更记录与回滚；保存后自动重建 BM25，P1/P3 立即生效。详见 [`docs/content-maintenance.md`](docs/content-maintenance.md)。
 
 | 编号 | 模块 | 演示内容 |
 |---|---|---|
@@ -53,7 +54,7 @@ cd jiwei-demo
 
 **DeepSeek API**：本机 `.env` 已配置 DeepSeek API（密钥不写入代码、文档和截图；`.env` 已被 `.gitignore` 排除且权限 600）。默认仍保持“自动（本地优先）”；在左侧“模型服务”选择“DeepSeek API”即可切换。如密钥曾在聊天、工单等渠道明文出现，建议演示后尽快轮换。
 
-**使用说明书**：[系统使用指南.docx](docs/系统使用指南.docx)　|　[系统使用指南.pdf](docs/系统使用指南.pdf)（V1.3，共 39 页，含界面截图、P1–P4 操作、数据资产与新表接入、模型与内网部署、故障排查、安全与维护说明）。生成脚本：[scripts/build_user_guide.py](scripts/build_user_guide.py)。
+**使用说明书**：[系统使用指南.docx](docs/系统使用指南.docx)　|　[系统使用指南.pdf](docs/系统使用指南.pdf)（V1.4，共 43 页，含界面截图、P1–P4 操作、数据资产与新表接入、模型与内网部署、法规内容维护、故障排查、安全与维护说明）。生成脚本：[scripts/build_user_guide.py](scripts/build_user_guide.py)。
 
 ## 数据
 
@@ -74,6 +75,18 @@ data/catalog/datasets.json # 数据资产目录：来源、记录数、敏感等
 data/processed/            # regulations.jsonl / regulations_meta.json / jiwei_demo.duckdb / data_dictionary.md / activity_log.jsonl
 data/semantic/extensions/  # 模拟接入后生成的 vehicle_usage.yaml
 ```
+
+## 法规内容维护（V1.4）
+
+“内容维护”页把法规维护从“改 JSONL 文件”升级为产品化运营流程：
+
+- DuckDB 新增三张表：`regulation_documents`、`regulation_articles`、`regulation_change_log`；
+- 支持在线**新增法规、新增法条、修改法条、停用/恢复法条、查看变更记录、回滚**；
+- 保存时填写变更说明与操作人并确认，写入成功即重建 `regulations.jsonl`、`regulations_meta.json` 与 BM25 索引，**P1/P3 不需要重启就能检索到新内容**；
+- 旧值/新值/原因/操作人/时间保留在 `regulation_change_log`，可对已有旧版本的回滚；
+- 其他资产（采购、合成、语义层、评测集、新表）按“批量导入/版本化 + 评测联动”维护，完整矩阵见 [`docs/content-maintenance.md`](docs/content-maintenance.md)。
+
+> DuckDB 在本机低并发演示中作为内容主库；正式多用户内容运营建议把写入与审批放到 PostgreSQL/SQLite 等事务库，DuckDB 作为只读分析/索引副本。当前没有 SSO/RBAC、审批流和生效日期调度。
 
 ## 数据资产与新表接入模拟
 
@@ -96,6 +109,7 @@ data/semantic/extensions/  # 模拟接入后生成的 vehicle_usage.yaml
 | 界面 | Streamlit | 单页多模块管理台：工作台、P1–P4、数据资产、模型与接口、使用指南、系统说明；中文为主 |
 | 分析库 | DuckDB | 本地单文件、聚合快、SQL 演示友好；P2 用只读连接 + SQL 校验 |
 | 数据接入 | CSV → 质检 → DuckDB → 数据目录 → 语义扩展 | 新表接入有可重复模拟（vehicle_usage）；正式接入需审批、脱敏、只读权限与审计 |
+| 法规内容维护 | DuckDB 内容主库 + 版本记录 + BM25 重建 | 在线新增法规/法条、修改、停用、回滚；P1/P3 保存后立即生效；详见 `docs/content-maintenance.md` |
 | 法规检索 | JSONL + BM25（jieba 分词） | 无向量库依赖、离线可用、每条都可定位和引用；后续可加向量召回 + rerank |
 | P2 语义层 | YAML 指标/维度/筛选 + QueryPlan JSON + 程序编译 SQL | 模型不直接写 SQL；指标和口径受控；40 题内部评测门槛通过 |
 | P3 结构化 | 分字段 JSON + fact_id/cite_id 校验 | 模型只生成叙述；事实、引用由程序绑定校验；失败回退模板 |
@@ -144,7 +158,7 @@ data/semantic/extensions/  # 模拟接入后生成的 vehicle_usage.yaml
 
 ## 使用演示
 
-详细讲解脚本见 [`docs/demo_script.md`](docs/demo_script.md)，四子代理 `grill-me` 给出的下一步可选项见 [`docs/next-step-options.md`](docs/next-step-options.md)。建议 8–12 分钟：
+详细讲解脚本见 [`docs/demo_script.md`](docs/demo_script.md)，内容维护设计见 [`docs/content-maintenance.md`](docs/content-maintenance.md)，四子代理 `grill-me` 给出的下一步可选项见 [`docs/next-step-options.md`](docs/next-step-options.md)。建议 8–12 分钟：
 
 1. **工作台**：数据、模型服务、最近操作和四个模块的关系；
 2. **P1**：问“党员违纪的处分种类有哪些？”→ 回答与 `[1]` 原文；
@@ -152,7 +166,8 @@ data/semantic/extensions/  # 模拟接入后生成的 vehicle_usage.yaml
 4. **P3**：选择第一条合成线索 → 结构化生成报告草稿 → 查看事实/引用绑定、校核与 Word 下载；
 5. **P4**：展示 3 类规则命中、自检和 AI 核查提示；
 6. **数据资产**：查看目录，执行“新表接入模拟”，验收“各车辆的行驶里程合计”；
-7. **模型与接口 / 使用指南 / 系统说明**：内网部署、说明书下载、技术选型与边界。
+7. **内容维护**：展示新增/修改法条、版本记录与回滚；修改保存后立即回到 P1 验证；
+8. **模型与接口 / 使用指南 / 系统说明**：内网部署、说明书下载、技术选型与边界。
 
 ## 项目结构
 
@@ -170,7 +185,8 @@ jiwei-demo/
 │   ├── anomaly.py            # P4 规则筛查、自检、AI/模板摘要
 │   ├── activity.py           # 演示级最近操作记录
 │   ├── catalog.py            # 数据资产目录读写
-│   └── ingest.py             # 新表接入模拟：质检、落库、目录、语义扩展、验收
+│   ├── ingest.py             # 新表接入模拟：质检、落库、目录、语义扩展、验收
+│   └── regulation_admin.py   # 法规内容维护：DuckDB 主库、版本记录、索引重建、回滚
 ├── scripts/
 │   ├── generate_synthetic.py # 生成合成数据并注入已知模式
 │   ├── parse_regulations.py  # HTML → 逐条 JSONL
@@ -178,9 +194,10 @@ jiwei-demo/
 │   ├── build_p2_eval.py      # 生成 40 题 P2 语义层评测集
 │   ├── eval_p2_semantic.py   # P2 结果级全等评测
 │   ├── generate_vehicle_usage.py # 生成新表接入模拟 CSV
+│   ├── init_regulation_db.py # 初始化/同步法规内容主库与检索索引
 │   ├── build_user_guide.py   # 生成使用说明书 DOCX
 │   └── smoke_test.py         # 离线端到端自检
-├── data/                     # 公开/合成数据、数据目录、语义层与扩展、评测集与结果
+├── data/                     # 公开/合成数据、数据目录、语义层与扩展、评测集与结果（含法规内容三表）
 ├── docs/                     # 演示脚本、验证报告、部署与安全清单、使用说明书与截图
 ├── .streamlit/config.toml    # 浅色蓝白主题与 Streamlit 配置
 ├── .env / .env.example       # 模型与 DeepSeek API 配置（.env 不入库，含密钥时保持 600 权限）
@@ -198,6 +215,7 @@ jiwei-demo/
 - P3 结构化生成通过事实/引用绑定校验，但校验只保证“有据、格式合规”，不判断条款的裁量适用性；仍需人工审核。
 - 本地 3B 模型会占用数 GB 内存，首轮加载较慢；0.5B 可作降级，但质量明显更低。
 - 新表接入与 `vehicle_usage` 是**模拟流程**；并未覆盖所有数据源接入、全量权限治理和自动化血缘。`vehicle` 领域不在基础 40 题评测内，只做了少量语义问数验证。
+- 法规内容维护目前是**单管理员演示**：有版本记录/回滚，但没有 SSO/RBAC、发布审批、生效日期调度；其他资产尚无同类在线编辑。DuckDB 是单写者嵌入式库，不适合作为多用户生产内容主库。
 - 工作台“最近操作”是演示级 JSONL 记录，不是正式审计；本演示系统**没有**接入真实纪检业务系统、没有做多用户权限、SSO、导出审批和生产审计，生产化前必须补齐。
 
 ## 许可与归属

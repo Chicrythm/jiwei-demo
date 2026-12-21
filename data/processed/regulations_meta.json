@@ -7,7 +7,9 @@
     "note": "2023年12月修订",
     "file": "01_中国共产党纪律处分条例_2023.html",
     "n_articles": 158,
-    "chars": 23410
+    "chars": 21386,
+    "version": 1,
+    "updated_at": "2026-12-21 14:22:20"
   },
   {
     "doc_id": "jiancha_fa",
@@ -17,7 +19,9 @@
     "note": "中国人大网公开文本",
     "file": "02_中华人民共和国监察法.html",
     "n_articles": 78,
-    "chars": 11407
+    "chars": 10712,
+    "version": 1,
+    "updated_at": "2026-12-21 14:22:20"
   },
   {
     "doc_id": "jiancha_fa_shishi_tiaoli",
@@ -27,7 +31,9 @@
     "note": "国家监察委员会公告第2号转载页",
     "file": "03_中华人民共和国监察法实施条例.html",
     "n_articles": 329,
-    "chars": 56882
+    "chars": 53589,
+    "version": 1,
+    "updated_at": "2026-12-21 14:22:20"
   },
   {
     "doc_id": "jiandu_zhiji_gongzuo_guize",
@@ -37,7 +43,9 @@
     "note": "官方媒体转载页",
     "file": "04_中国共产党纪律检查机关监督执纪工作规则.html",
     "n_articles": 77,
-    "chars": 12368
+    "chars": 11759,
+    "version": 1,
+    "updated_at": "2026-12-21 14:22:20"
   },
   {
     "doc_id": "jianju_konggao_gongzuo_guize",
@@ -47,7 +55,9 @@
     "note": "12388 举报网站公开文本",
     "file": "05_纪检监察机关处理检举控告工作规则.html",
     "n_articles": 58,
-    "chars": 7294
+    "chars": 6802,
+    "version": 1,
+    "updated_at": "2026-12-21 14:22:20"
   },
   {
     "doc_id": "zhengwu_chufen_fa",
@@ -57,7 +67,9 @@
     "note": "最高人民检察院门户网公开文本",
     "file": "06_中华人民共和国公职人员政务处分法.html",
     "n_articles": 68,
-    "chars": 9174
+    "chars": 8528,
+    "version": 1,
+    "updated_at": "2026-12-21 14:22:20"
   },
   {
     "doc_id": "jiwei_gongzuo_tiaoli",
@@ -67,6 +79,8 @@
     "note": "2021年12月发布",
     "file": "07_中国共产党纪律检查委员会工作条例.html",
     "n_articles": 59,
-    "chars": 12130
+    "chars": 10999,
+    "version": 1,
+    "updated_at": "2026-12-21 14:22:20"
   }
 ]

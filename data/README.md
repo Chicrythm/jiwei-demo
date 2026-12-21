@@ -61,6 +61,7 @@
 - `data/semantic/extensions/vehicle_usage.yaml`：模拟接入后生成的 vehicle 领域扩展（trip_count、mileage_total_km 等）。
 - `data/catalog/datasets.json`：数据资产目录（来源、记录数、敏感等级、质量、字段、用途）。
 - `data/processed/activity_log.jsonl`：演示级最近操作记录；不是正式审计。
+- `data/processed/jiwei_demo.duckdb` 中的法规内容三表：`regulation_documents`（法规元数据）、`regulation_articles`（法条主记录）、`regulation_change_log`（旧值/新值/原因/操作人/时间）。`regulations.jsonl` 与 `regulations_meta.json` 是由 DuckDB 内容主库重建的物化检索索引，日常维护请在管理台“内容维护”操作，不要直接改 JSONL。
 - `data/eval/p2_semantic_eval.jsonl`：40 题内部 P2 聚合问数评测集（问题 + 标准 QueryPlan + 标准 SQL + 行数）。
 - `data/eval/p2_semantic_results_*.jsonl`、`p2_semantic_summary_*.json`：3B/0.5B 的原始与规范化后评测结果。
 - 评测方法与结果见仓库 `docs/p2-semantic-validation.md`。评测集为项目自建，不构成真实业务基准。

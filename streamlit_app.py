@@ -27,6 +27,19 @@ from app.ingest import ingest_vehicle_usage, profile_vehicle_usage, vehicle_tabl
 from app.llm import DEEPSEEK_API_KEY, LLMClient  # noqa: E402
 from app.p2_service import ask_p2, recommended_engine  # noqa: E402
 from app.rag import RegulationIndex, answer_question  # noqa: E402
+from app.regulation_admin import (  # noqa: E402
+    add_article,
+    add_document,
+    article_history,
+    content_stats,
+    get_article,
+    list_articles,
+    list_documents,
+    recent_changes,
+    rollback_change,
+    set_article_status,
+    update_article,
+)
 from app.text2sql import EXAMPLES as SQL_EXAMPLES  # noqa: E402
 
 st.set_page_config(page_title="纪检监察数据智能辅助管理台", page_icon="⚖️", layout="wide", initial_sidebar_state="expanded")
@@ -339,7 +352,7 @@ with st.sidebar:
     st.divider()
     nav = st.radio(
         "功能导航",
-        ["工作台", "法规检索", "语义问数", "文书辅助", "线索筛查", "数据资产", "模型与接口", "使用指南", "系统说明"],
+        ["工作台", "法规检索", "语义问数", "文书辅助", "线索筛查", "数据资产", "内容维护", "模型与接口", "使用指南", "系统说明"],
         index=0,
         key="nav",
         label_visibility="visible",
@@ -424,7 +437,8 @@ if nav == "工作台":
             "2. **语义问数**：查看查询计划与程序编译的 SQL，再验证结果和来源。\n"
             "3. **文书辅助**：查看事实/引用绑定与校核结果，下载 Word。\n"
             "4. **线索筛查**：运行规则，查看证据明细、自检与核查提示。\n"
-            "5. **数据资产**：查看数据目录，并尝试一次新表接入模拟。"
+            "5. **数据资产**：查看数据目录，并尝试一次新表接入模拟。\n"
+            "6. **内容维护**：新增/修改法条、查看版本记录与回滚，保存后立即回到法规检索验证。"
         )
     with right:
         st.markdown("### 系统状态")
@@ -943,6 +957,9 @@ elif nav == "数据资产":
             if fields:
                 st.markdown("**字段**：" + "、".join(f"`{f}`" for f in fields))
             st.caption("数据血缘：原始来源 → data/raw 或采集层 → 解析/生成脚本 → DuckDB / JSONL → 数据目录 → 语义层 / 检索。")
+            if detail.get("id") == "regulations":
+                st.caption("维护入口：内容维护 → 修改法条 / 新增法条 / 新增法规；保存后自动重建检索索引。")
+                st.button("去内容维护", key="asset_go_content", on_click=set_widget, args=("nav", "内容维护"))
     else:
         st.info("数据目录为空。请先运行数据构建或执行下方的模拟接入。")
 
@@ -1008,6 +1025,294 @@ elif nav == "数据资产":
             "7. **发布与运维**：数据目录上架、上线审批；设置刷新计划、监控告警、版本登记、回滚和定期复核。\n"
         )
         st.caption("原则：模型只读经过批准的数据副本；原始数据、敏感字段和权限控制不进入模型上下文。")
+
+# ----------------------------------------------------------------------------
+# 内容维护
+# ----------------------------------------------------------------------------
+elif nav == "内容维护":
+    page_head(
+        "内容运营",
+        "法规与内容维护",
+        "以 DuckDB 为法规内容主库，在线新增法规、新增法条、修改或停用法条；保存后自动重建 BM25 索引并在 P1/P3 立即生效，同时保留每次变更的旧值、原因与操作人。",
+    )
+    try:
+        stats = content_stats()
+    except Exception as exc:
+        st.error(f"法规内容库未初始化：{exc}")
+        st.caption("可运行 `.venv/bin/python scripts/init_regulation_db.py` 初始化；run_demo.sh 启动时会自动执行。")
+        st.stop()
+
+    if st.session_state.get("cm_flash"):
+        st.success(st.session_state.pop("cm_flash"))
+
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.markdown(kpi("法规", f"{stats['documents']}", "已上线法规部数"), unsafe_allow_html=True)
+    with c2:
+        st.markdown(kpi("有效法条", f"{stats['active_articles']}", f"全部法条 {stats['all_articles']} 条（含已停用）"), unsafe_allow_html=True)
+    with c3:
+        st.markdown(kpi("变更记录", f"{stats['changes']}", "含初始化导入与内容维护"), unsafe_allow_html=True)
+    with c4:
+        st.markdown(kpi("最近更新", (stats.get("last_updated") or "—")[:10], f"最近变更：{(stats.get('last_change') or '—')[:16]}"), unsafe_allow_html=True)
+
+    st.markdown(
+        "<div class='note-box'><b>保存即生效。</b>这里通过管理台表单写入 DuckDB 内容主库；"
+        "保存后自动重建 <code>regulations.jsonl</code> 与 BM25 索引，并清除页面缓存。"
+        "P1 法规检索与 P3 文书引用会立即使用新内容；旧版内容保留在变更记录中，可查看、回滚。"
+        "正式法规变更仍应以官方发布文本为准，并履行发布/审批流程。</div>",
+        unsafe_allow_html=True,
+    )
+    st.write("")
+
+    action = st.radio(
+        "维护操作",
+        ["修改法条", "新增法条", "新增法规", "变更记录", "其他资产维护"],
+        horizontal=True,
+        key="cm_action",
+    )
+    docs = list_documents(include_retired=False)
+    doc_ids = docs["doc_id"].tolist() if not docs.empty else []
+    doc_labels = {d: f"{s}（{d}）" for d, s in zip(docs["doc_id"], docs["short_title"])} if not docs.empty else {}
+
+    if action == "修改法条":
+        st.markdown("### 修改 / 停用法条")
+        if not doc_ids:
+            st.info("暂无可维护的法规，请先到“新增法规”创建。")
+        else:
+            doc_id = st.selectbox("选择法规", doc_ids, format_func=lambda d: doc_labels.get(d, d), key="cm_edit_doc")
+            search = st.text_input("筛选条号或关键词", key="cm_edit_search", placeholder="例如：处分种类 / 第一百五十八条")
+            arts = list_articles(doc_id, search or "", include_retired=True)
+            if arts.empty:
+                st.info("未找到匹配的法条，请调整关键词或切换法规。")
+            else:
+                aid_labels = {}
+                for r in arts.itertuples(index=False):
+                    status_cn = "有效" if r.status == "active" else "已停用"
+                    snippet = " ".join(str(r.text).split())[:40]
+                    aid_labels[int(r.article_id)] = f"{r.article_no} · {status_cn} · {snippet}…"
+                aid_options = list(aid_labels.keys())
+                if st.session_state.get("cm_edit_aid") not in aid_options:
+                    st.session_state["cm_edit_aid"] = aid_options[0]
+                aid = st.selectbox(
+                    "选择要修改的法条",
+                    aid_options,
+                    format_func=lambda x: aid_labels.get(x, str(x)),
+                    key="cm_edit_aid",
+                )
+                art = get_article(aid)
+                if art:
+                    status_badge = "badge-green" if art["status"] == "active" else "badge-gray"
+                    st.markdown(
+                        f"**当前版本：v{art['version']}**　<span class='badge {status_badge}'>{'有效' if art['status'] == 'active' else '已停用'}</span>　"
+                        f"<span style='color:#56718D;'>最近更新：{art['updated_at']} · {art['updated_by']}</span>",
+                        unsafe_allow_html=True,
+                    )
+                    if art["status"] == "retired":
+                        st.warning("该法条已停用，不会进入 P1/P3 检索；可填写变更说明后点击“恢复该法条”。")
+                    new_no = st.text_input("条号", value=art["article_no"], key=f"cm_edit_no_{aid}")
+                    new_text = st.text_area("法条正文", value=art["text"], height=230, key=f"cm_edit_text_{aid}")
+                    reason = st.text_input(
+                        "变更说明（必填）",
+                        key=f"cm_edit_reason_{aid}",
+                        placeholder="例如：按 2026 年修正文本修订本条表述，并同步来源链接",
+                    )
+                    operator = st.text_input("操作人（演示）", value="演示管理员", key=f"cm_edit_operator_{aid}")
+                    confirm = st.checkbox(
+                        "我确认保存并立即生效（P1 / P3 会马上使用新内容）",
+                        key=f"cm_edit_confirm_{aid}",
+                    )
+                    b1, b2 = st.columns([1, 1])
+                    with b1:
+                        if st.button("保存并发布修改", type="primary", disabled=not confirm, key=f"cm_edit_save_{aid}"):
+                            try:
+                                update_article(aid, new_no, new_text, reason, operator)
+                            except Exception as exc:
+                                st.error(f"保存失败：{exc}")
+                            else:
+                                get_index.clear()
+                                get_counts.clear()
+                                st.session_state["cm_flash"] = f"已发布修改：《{art['short_title']}》{new_no}；检索索引已重建，P1/P3 已即时生效。"
+                                st.rerun()
+                    with b2:
+                        if art["status"] == "active":
+                            if st.button("停用该法条", disabled=not confirm, key=f"cm_edit_retire_{aid}"):
+                                try:
+                                    set_article_status(aid, "retired", reason, operator)
+                                except Exception as exc:
+                                    st.error(f"停用失败：{exc}")
+                                else:
+                                    get_index.clear()
+                                    get_counts.clear()
+                                    st.session_state["cm_flash"] = f"已停用：《{art['short_title']}》{art['article_no']}；不再进入 P1/P3 检索，记录已留痕。"
+                                    st.rerun()
+                        else:
+                            if st.button("恢复该法条", disabled=not confirm, key=f"cm_edit_restore_{aid}"):
+                                try:
+                                    set_article_status(aid, "active", reason, operator)
+                                except Exception as exc:
+                                    st.error(f"恢复失败：{exc}")
+                                else:
+                                    get_index.clear()
+                                    get_counts.clear()
+                                    st.session_state["cm_flash"] = f"已恢复：《{art['short_title']}》{art['article_no']}；已重新进入 P1/P3 检索。"
+                                    st.rerun()
+                    st.caption("同一条款不建议直接覆盖正式版本；涉及正式修订时，请同时保留变更说明并核对来源链接。")
+                    hist = article_history(aid, limit=6)
+                    if not hist.empty:
+                        with st.expander("该法条的最近版本记录", expanded=False):
+                            st.dataframe(
+                                hist.rename(columns={"change_id": "编号", "created_at": "时间", "action": "操作", "reason": "变更说明", "operator": "操作人"}),
+                                width="stretch",
+                                hide_index=True,
+                            )
+
+    elif action == "新增法条":
+        st.markdown("### 新增法条")
+        if not doc_ids:
+            st.info("暂无可维护的法规，请先到“新增法规”创建。")
+        else:
+            doc_id = st.selectbox("所属法规", doc_ids, format_func=lambda d: doc_labels.get(d, d), key="cm_add_doc")
+            existing = list_articles(doc_id, include_retired=True)
+            if not existing.empty:
+                last_row = existing.iloc[-1]
+                st.caption(f"当前最后一条：{last_row['article_no']}（有效法条 {int((existing['status'] == 'active').sum())} 条）。新增条款会自动排在末尾。")
+            an = st.text_input("条号", key="cm_add_article_no", placeholder="例如：第一百五十九条")
+            at = st.text_area("法条正文", key="cm_add_article_text", height=220)
+            reason = st.text_input("变更说明（必填）", key="cm_add_article_reason", placeholder="例如：新增条款，依据官方发布文本")
+            operator = st.text_input("操作人（演示）", value="演示管理员", key="cm_add_article_operator")
+            confirm = st.checkbox("我确认新增并立即生效（P1 / P3 会马上可检索）", key="cm_add_article_confirm")
+            if st.button("新增并发布法条", type="primary", disabled=not confirm, key="cm_add_article_save"):
+                try:
+                    add_article(doc_id, an, at, reason, operator)
+                except Exception as exc:
+                    st.error(f"新增失败：{exc}")
+                else:
+                    get_index.clear()
+                    get_counts.clear()
+                    st.session_state["cm_flash"] = f"已新增并发布：《{doc_labels.get(doc_id, doc_id)}》{an}；检索索引已重建。"
+                    st.rerun()
+
+    elif action == "新增法规":
+        st.markdown("### 新增法规")
+        st.caption("新增法规会创建法规元数据与首条法条；其余条款可在创建后到“新增法条”继续补充。")
+        col1, col2 = st.columns(2)
+        with col1:
+            nd_id = st.text_input("法规编码（小写英文 / 数字 / 下划线）", key="cm_new_doc_id", placeholder="例如：xx_gongzuo_guicheng")
+            nd_title = st.text_input("法规全称", key="cm_new_doc_title", placeholder="例如：某某工作规定")
+            nd_short = st.text_input("法规简称（用于检索与引用）", key="cm_new_doc_short", placeholder="例如：某某规定")
+        with col2:
+            nd_url = st.text_input("来源链接", key="cm_new_doc_url", placeholder="https://…")
+            nd_note = st.text_input("备注（版本 / 来源说明，可选）", key="cm_new_doc_note", placeholder="例如：2026 年修订，官方公开文本")
+            nd_no = st.text_input("首条法条条号", value="第一条", key="cm_new_doc_article_no")
+        nd_text = st.text_area("首条法条正文", key="cm_new_doc_text", height=180)
+        reason = st.text_input("变更说明（必填）", key="cm_new_doc_reason", placeholder="例如：新增法规，依据官方发布文本")
+        operator = st.text_input("操作人（演示）", value="演示管理员", key="cm_new_doc_operator")
+        confirm = st.checkbox("我确认新增法规并立即生效（将新增到 P1 / P3 检索）", key="cm_new_doc_confirm")
+        if st.button("新增法规并发布", type="primary", disabled=not confirm, key="cm_new_doc_save"):
+            try:
+                add_document(nd_id, nd_title, nd_short, nd_url, nd_note, nd_no, nd_text, reason, operator)
+            except Exception as exc:
+                st.error(f"新增法规失败：{exc}")
+            else:
+                get_index.clear()
+                get_counts.clear()
+                st.session_state["cm_flash"] = f"已新增并发布法规：{nd_short}（{nd_id}）；已可在 P1/P3 检索。"
+                st.rerun()
+
+    elif action == "变更记录":
+        st.markdown("### 变更记录与回滚")
+        logs = recent_changes(limit=40)
+        if logs.empty:
+            st.info("暂无变更记录。")
+        else:
+            display = logs.copy()
+            display["编号"] = display["change_id"].astype(int)
+            display["时间"] = display["created_at"].astype(str).str.slice(0, 19)
+            display["操作"] = display["action"]
+            display["法规"] = display["short_title"].fillna(display["doc_id"]).fillna("—")
+            display["条号"] = display["article_no"].fillna("—")
+            display["变更说明"] = display["reason"].fillna("—")
+            display["操作人"] = display["operator"].fillna("—")
+            st.dataframe(
+                display[["编号", "时间", "操作", "法规", "条号", "变更说明", "操作人"]],
+                width="stretch",
+                hide_index=True,
+            )
+            cid_opts = logs["change_id"].astype(int).tolist()
+            if st.session_state.get("cm_log_id") not in cid_opts:
+                st.session_state["cm_log_id"] = cid_opts[0]
+            cid = st.selectbox(
+                "查看变更详情",
+                cid_opts,
+                format_func=lambda x: f"#{x} " + str(display.loc[display["编号"] == x, "操作"].iloc[0]) + " · " + str(display.loc[display["编号"] == x, "变更说明"].iloc[0])[:34],
+                key="cm_log_id",
+            )
+            row = logs[logs["change_id"].astype(int) == int(cid)].iloc[0]
+            before_obj = None
+            after_obj = None
+            try:
+                if isinstance(row.get("before_json"), str) and row.get("before_json"):
+                    before_obj = json.loads(row["before_json"])
+                if isinstance(row.get("after_json"), str) and row.get("after_json"):
+                    after_obj = json.loads(row["after_json"])
+            except Exception:
+                pass
+            st.markdown(f"**变更 #{int(cid)} · {row['action']}**　·　{row['created_at']}　·　{row['operator']}")
+            if row.get("reason"):
+                st.caption(f"变更说明：{row['reason']}")
+            if before_obj or after_obj:
+                dc1, dc2 = st.columns(2)
+                with dc1:
+                    st.markdown("**变更前**")
+                    st.text(before_obj.get("text", json.dumps(before_obj, ensure_ascii=False, indent=2)) if before_obj else "（无旧版本 / 新增记录）")
+                with dc2:
+                    st.markdown("**变更后**")
+                    st.text(after_obj.get("text", json.dumps(after_obj, ensure_ascii=False, indent=2)) if after_obj else "（无）")
+            can_rollback = row.get("record_type") == "article" and isinstance(row.get("before_json"), str) and bool(row.get("before_json"))
+            if can_rollback:
+                rop = st.text_input("回滚操作人（演示）", value="演示管理员", key="cm_rollback_operator")
+                rconfirm = st.checkbox("我确认回滚：把该法条恢复为这次变更之前的版本，并再次重建检索索引", key="cm_rollback_confirm")
+                if st.button("回滚此变更", disabled=not rconfirm, key="cm_rollback_btn"):
+                    try:
+                        rollback_change(int(cid), rop)
+                    except Exception as exc:
+                        st.error(f"回滚失败：{exc}")
+                    else:
+                        get_index.clear()
+                        get_counts.clear()
+                        st.session_state["cm_flash"] = f"已回滚变更 #{int(cid)}；当前内容已恢复并重建检索索引。"
+                        st.rerun()
+            else:
+                st.caption("新增记录没有可回滚的旧版本；可到“修改法条”中停用或继续修改。")
+
+    else:
+        st.markdown("### 其他数据资产的维护方式")
+        st.markdown(
+            "| 资产 | 推荐维护方式 | 当前入口 | 生效方式 |\n"
+            "|---|---|---|---|\n"
+            "| 党纪法规知识库 | **在线维护**：新增法规/法条、修改、停用、查看版本、回滚 | 本页「修改法条 / 新增法条 / 新增法规」 | 保存后重建 JSONL + BM25；P1/P3 立即生效 |\n"
+            "| 政府采购公开数据 | 批量刷新：替换/追加源数据，按批次重建 DuckDB，不建议逐条手改 | 当前通过 `scripts/build_db.py`；后续可加批次管理 | 重建后 P2 / 数据资产生效；需重跑 P2 评测 |\n"
+            "| 合成人员 / 补贴数据 | 用固定随机种子重新生成，或整批 CSV 导入；不逐条手改 | `scripts/generate_synthetic.py` | 重建 DuckDB；建议重跑 P2/P4 自检 |\n"
+            "| 公务用车使用记录 | 数据资产 → 新表接入模拟（CSV 质检 → 落库 → 目录 → 语义扩展） | 数据资产页 | 写入 DuckDB + vehicle 语义扩展 |\n"
+            "| 语义层 / 指标口径 | 版本化修改 YAML，补充样例与评测；生产需审批 | `data/semantic/`；后续可做在线编辑 | 重跑 P2 评测；保存不直接生效 |\n"
+            "| P2 评测集 | 版本化追加题目、标准 QueryPlan / SQL；重跑 eval | `data/eval/` | 生成新评测汇总；不以在线页面自动覆盖 |\n"
+            "| 数据资产目录 | 接入/内容变更时同步记录数、更新时间、质量；生产建议自动派生 | 数据资产页 / 本页维护 | 随内容变更更新 |\n"
+        )
+        st.markdown("#### 统一的维护原则")
+        st.markdown(
+            "- **唯一写入入口**：用户通过管理台表单或正式导入流程修改；不让模型直接写库，也不要求业务人员打开数据库客户端。\n"
+            "- **版本而非覆盖**：每次修改保存旧值、新值、原因、操作人和时间；支持查看与回滚；正式法规还要保留生效日期与官方来源。\n"
+            "- **发布后联动**：法规发布触发 BM25 索引重建；新表接入触发语义扩展与 P2 验收；语义/口径变更触发评测回归。\n"
+            "- **权限与审批**：当前是单管理员演示；正式内容运营应接 SSO、角色权限、双人复核、审批单和定时生效。\n"
+            "- **可恢复**：重建索引前保留快照；批量导入先校验后发布；上线前在影子环境回归。"
+        )
+        st.markdown("#### 建议下一步")
+        st.markdown(
+            "1. 为法规增加单位级“发布审批单 / 生效日期 / 官方版本号”；\n"
+            "2. 为采购、合成、语义层与评测集补“批次导入 / 变更单”入口；\n"
+            "3. 将当前 DuckDB 演示写入侧升级为 PostgreSQL/SQLite + 审批流，DuckDB 作为只读分析副本；\n"
+            "4. 增加统一变更日志查询、导出与审计告警。"
+        )
 
 # ----------------------------------------------------------------------------
 # 模型与接口
