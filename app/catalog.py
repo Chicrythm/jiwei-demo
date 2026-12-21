@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +27,9 @@ def save_catalog(data: dict[str, Any]) -> None:
     CATALOG_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def upsert_dataset(entry: dict[str, Any], updated_at: str = "2026-12-18") -> None:
+def upsert_dataset(entry: dict[str, Any], updated_at: str | None = None) -> None:
     data = load_catalog()
+    updated_at = updated_at or datetime.now().strftime("%Y-%m-%d")
     datasets = [d for d in data.get("datasets", []) if d.get("id") != entry.get("id")]
     datasets.append(entry)
     data["datasets"] = datasets

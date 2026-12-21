@@ -272,7 +272,7 @@ def get_counts() -> dict:
     proc = json.loads(proc_file.read_text(encoding="utf-8")) if proc_file.exists() else {}
     projects = proc.get("projects", [])
     proc_count = len(projects) if projects else (proc.get("total_count") or 0)
-    pat_file = ROOT / "data" / "raw" / "synthetic" / "injected_patterns.json"
+    pat_file = ROOT / "data" / "raw" / "builtin" / "injected_patterns.json"
     pat = json.loads(pat_file.read_text(encoding="utf-8")) if pat_file.exists() else {}
     return {
         "regulations": reg_count,
@@ -296,10 +296,11 @@ def set_widget(key: str, value: str) -> None:
 
 def go_vehicle_query() -> None:
     st.session_state["p2_question"] = "各车辆的行驶里程合计"
-    st.session_state["nav"] = "语义问数"
+    st.session_state["nav"] = "数据问答"
 
 
-PROVIDER_LABELS = {"ollama": "本地 Ollama", "deepseek": "DeepSeek API", "offline": "离线规则"}
+SYSTEM_VERSION = "V2.0"
+PROVIDER_LABELS = {"ollama": "本地 Ollama", "deepseek": "DeepSeek API", "offline": "离线模式"}
 
 
 def provider_label(client: LLMClient) -> str:
@@ -322,47 +323,43 @@ data_catalog_count = len(load_catalog().get("datasets", []))
 with st.sidebar:
     st.markdown("<div class='side-brand'>监督执纪<br/>数据智能辅助</div>", unsafe_allow_html=True)
     st.markdown("<div class='side-sub'>纪检监察数据智能辅助管理台</div>", unsafe_allow_html=True)
-    st.markdown("<div class='side-chip'>演示工作区 · 数据本地化</div>", unsafe_allow_html=True)
+    st.markdown("<div class='side-chip'>默认工作区 · 本地部署</div>", unsafe_allow_html=True)
     st.divider()
 
     mode_label = st.selectbox(
-        "模型服务",
-        ["自动（本地优先）", "本地 Ollama", "DeepSeek API", "离线规则"],
+        "模型选择",
+        ["自动（本地优先）", "本地 Ollama", "DeepSeek API", "离线模式"],
         index=0,
-        help="本地 Ollama 可用时优先本地；也可切换 DeepSeek API（仅演示数据）。离线模式不调用模型。",
+        help="本地 Ollama 可用时优先本地；也可切换 DeepSeek API。离线模式不调用模型。",
     )
     mode_map = {
         "自动（本地优先）": "auto",
         "本地 Ollama": "ollama",
         "DeepSeek API": "deepseek",
-        "离线规则": "offline",
+        "离线模式": "offline",
     }
     llm = get_llm(mode_map[mode_label])
     if llm.provider == "offline":
-        st.warning("离线规则模式：P1 显示检索原文，P2 使用示例库，P3 使用模板，P4 使用规则模板。")
+        st.warning("离线模式：使用本地检索、预置查询和标准模板，不调用模型。")
     elif llm.available:
         st.success(f"当前：{provider_label(llm)} · {llm.model}")
         if "0.5b" in llm.model.lower():
-            st.caption("当前为轻量 0.5B 演示模型：适合展示本地链路，回答质量有限；可在 .env 切到更大模型或 DeepSeek API。")
+            st.caption("当前为轻量 0.5B 模型：适合基础操作；复杂任务建议使用 3B 或 DeepSeek API。")
     else:
         st.warning(llm.detail)
     if DEEPSEEK_API_KEY:
-        st.caption("DeepSeek API 已配置；可在上方切换到 DeepSeek API（仅用于公开/合成数据演示）。")
+        st.caption("DeepSeek API 已配置，可在上方切换使用。")
 
     st.divider()
     nav = st.radio(
         "功能导航",
-        ["工作台", "法规检索", "语义问数", "文书辅助", "线索筛查", "数据资产", "内容维护", "模型与接口", "使用指南", "系统说明"],
+        ["工作台", "法规检索", "数据问答", "文书起草", "线索核查", "数据资产", "内容管理", "模型服务", "使用帮助", "系统信息"],
         index=0,
         key="nav",
         label_visibility="visible",
     )
     st.divider()
-    st.markdown(
-        "<div class='note-box'><b>演示声明</b><br/>法规与采购数据来自公开渠道；业务数据为程序生成的<b>合成数据</b>。"
-        "页面结果仅为演示线索，不构成对任何真实主体的评价，不替代人工调查、审核与定性量纪。</div>",
-        unsafe_allow_html=True,
-    )
+    st.caption("使用提示：系统输出仅供辅助参考，请结合原始材料人工复核。")
     st.caption(f"法规 {counts['docs']} 部 / {counts['regulations']} 条　·　数据资产 {data_catalog_count} 项")
 
 # ----------------------------------------------------------------------------
@@ -370,16 +367,16 @@ with st.sidebar:
 # ----------------------------------------------------------------------------
 if nav == "工作台":
     page_head(
-        "监督执纪 · 数据智能",
-        "纪检监察数据智能辅助管理台",
-        "面向法规检索、数据问数、文书辅助和线索筛查的一体化工作台；当前为演示工作区，数据与模型服务均在本地。",
+        "数据智能辅助",
+        "工作台",
+        "集中处理法规检索、数据查询、文书起草和线索核查等日常工作。",
     )
     catalog = load_catalog()
     dataset_count = len(catalog.get("datasets", []))
     st.markdown(
         "<div class='context-bar'>"
-        "<span class='context-chip'><b>工作区</b> 演示数据集</span>"
-        "<span class='context-chip'><b>数据模式</b> 公开 + 合成</span>"
+        "<span class='context-chip'><b>工作区</b> 默认工作区</span>"
+        "<span class='context-chip'><b>数据范围</b> 公开数据与预置数据</span>"
         f"<span class='context-chip'><b>模型服务</b> {provider_label(llm)} · {llm.model}</span>"
         f"<span class='context-chip'><b>数据资产</b> {dataset_count} 项</span>"
         f"<span class='context-chip'><b>目录更新</b> {catalog.get('updated_at') or '—'}</span>"
@@ -387,8 +384,7 @@ if nav == "工作台":
         unsafe_allow_html=True,
     )
     st.markdown(
-        "<div class='note-box'>本演示系统只做<b>方法验证</b>：公开/合成数据、本地运行、可追溯引用、人工复核。"
-        "真实案件材料、未公开举报、个人信息不得进入未获许可的外部模型环境。</div>",
+        "<div class='note-box'>使用提示：系统输出用于检索、统计和草稿辅助，请结合原始材料人工复核；涉及定性量纪的，以有权机关结论为准。</div>",
         unsafe_allow_html=True,
     )
     st.write("")
@@ -397,21 +393,21 @@ if nav == "工作台":
     with c1:
         st.markdown(kpi("法规条文", f"{counts['regulations']}", f"{counts['docs']} 部公开法规逐条解析"), unsafe_allow_html=True)
     with c2:
-        st.markdown(kpi("数据资产", f"{dataset_count}", "法规 / 公开采购 / 合成业务数据"), unsafe_allow_html=True)
+        st.markdown(kpi("数据资产", f"{dataset_count}", "法规 / 公开采购 / 业务数据"), unsafe_allow_html=True)
     with c3:
-        st.markdown(kpi("公开采购项目", f"{counts['procurement']}", "公开政府采购公告字段化数据"), unsafe_allow_html=True)
+        st.markdown(kpi("公开采购项目", f"{counts['procurement']}", "公开政府采购公告"), unsafe_allow_html=True)
     with c4:
-        st.markdown(kpi("合成发放记录", f"{counts['payments']}", f"{counts['persons']} 名虚构人员"), unsafe_allow_html=True)
+        st.markdown(kpi("补贴发放记录", f"{counts['payments']}", f"{counts['persons']} 名人员"), unsafe_allow_html=True)
     with c5:
         st.markdown(kpi("当前模型", provider_label(llm), llm.model), unsafe_allow_html=True)
 
     st.markdown("### 快速开始")
     cols = st.columns(4)
     modules = [
-        ("P1", "法规检索", "按条检索 7 部法规，回答附带 [编号] 引用与原文定位；无依据时明确说明。", "法规检索"),
-        ("P2", "语义问数", "模型只输出 QueryPlan（指标/维度/筛选），SQL 由程序编译；只读查询、表格图表、示例回退。", "语义问数"),
-        ("P3", "文书辅助", "结构化生成核实叙述与处理建议，事实/引用编号由程序校验；支持模板回退与 Word 导出。", "文书辅助"),
-        ("P4", "线索筛查", "对合成补贴数据运行三类规则，展示命中、统计、证据表与 AI 核查提示。", "线索筛查"),
+        ("法规", "法规检索", "输入业务问题，快速定位法规条文并查看原文依据。", "法规检索"),
+        ("数据", "数据问答", "用自然语言查询统计数据，查看结果、图表与数据来源。", "数据问答"),
+        ("文书", "文书起草", "根据线索记录生成报告草稿，支持核对修改与 Word 导出。", "文书起草"),
+        ("线索", "线索核查", "按规则识别异常线索，查看明细并生成核查提示。", "线索核查"),
     ]
     for col, (tag, title, body, page) in zip(cols, modules):
         with col:
@@ -428,17 +424,16 @@ if nav == "工作台":
                 [{"时间": a.get("time", ""), "模块": a.get("module", ""), "动作": a.get("action", ""), "状态": a.get("status", "")} for a in acts]
             )
             st.dataframe(activity_df, width="stretch", hide_index=True)
-            st.caption("仅展示当前演示环境中最近 6 条操作记录；真实环境应接入统一审计。")
+            st.caption("仅展示当前工作区最近 6 条操作记录。")
         else:
-            st.caption("暂无操作记录。完成一次法规检索、语义问数、文书草稿或线索筛查后，这里会出现操作记录。")
-        st.markdown("### 推荐流程")
+            st.caption("暂无操作记录。完成一次法规检索、数据问答、文书起草或线索核查后，这里会出现操作记录。")
+        st.markdown("### 开始使用")
         st.markdown(
-            "1. **法规检索**：先确认条文与引用，建立可核对的基础。\n"
-            "2. **语义问数**：查看查询计划与程序编译的 SQL，再验证结果和来源。\n"
-            "3. **文书辅助**：查看事实/引用绑定与校核结果，下载 Word。\n"
-            "4. **线索筛查**：运行规则，查看证据明细、自检与核查提示。\n"
-            "5. **数据资产**：查看数据目录，并尝试一次新表接入模拟。\n"
-            "6. **内容维护**：新增/修改法条、查看版本记录与回滚，保存后立即回到法规检索验证。"
+            "1. **法规检索**：输入问题，查看回答与法规原文。\n"
+            "2. **数据问答**：查询统计数据，查看结果与数据来源。\n"
+            "3. **文书起草**：选择线索记录，生成草稿并核对导出。\n"
+            "4. **线索核查**：查看规则命中明细与核查提示。\n"
+            "5. **数据资产 / 内容管理**：接入数据表、维护法规内容并查看变更记录。"
         )
     with right:
         st.markdown("### 系统状态")
@@ -450,36 +445,35 @@ if nav == "工作台":
             f"<div class='status-line'><span>模型服务</span><span class='{model_ok}'>{provider_label(llm)} · {llm.model}</span></div>"
             f"<div class='status-line'><span>DeepSeek API</span><span class='{ds_status}'>{'已配置' if DEEPSEEK_API_KEY else '未配置'}</span></div>"
             f"<div class='status-line'><span>数据资产</span><span class='ok'>{dataset_count} 项</span></div>"
-            f"<div class='status-line'><span>公车模拟表</span><span class='{vehicle_status}'>{'已接入' if vehicle_table_exists() else '未接入'}</span></div>"
-            f"<div class='status-line'><span>当前版本</span><span class='ok'>管理台 V1.3</span></div>"
+            f"<div class='status-line'><span>公务用车数据</span><span class='{vehicle_status}'>{'已接入' if vehicle_table_exists() else '未接入'}</span></div>"
+            f"<div class='status-line'><span>系统版本</span><span class='ok'>{SYSTEM_VERSION}</span></div>"
             f"</div>",
             unsafe_allow_html=True,
         )
-        st.markdown("#### 边界提示")
+        st.markdown("#### 使用提示")
         st.markdown(
-            "- 系统只提供线索、查询结果和草稿，**不替代人工定性量纪**。\n"
-            "- 模型不直接写入数据库；P2 通过只读连接执行程序编译的 SQL。\n"
-            "- 真实业务数据必须经过权限、脱敏和审计审批后才可接入。"
+            "- 系统只提供检索、统计、草稿和线索辅助，**不替代人工定性量纪**。\n"
+            "- 模型不直接写入数据库；数据查询通过只读连接执行。\n"
+            "- 业务数据接入前应完成来源确认、脱敏与权限审批。"
         )
     st.markdown(
-        "<div class='footer-note'>数据来源与操作说明见左侧「使用指南」「系统说明」，也见仓库 data/README.md。"
-        "本页面不连接任何真实纪检业务系统。</div>",
+        "<div class='footer-note'>更多操作说明见左侧「使用帮助」；技术方案与部署说明见项目 documents/ 文档。</div>",
         unsafe_allow_html=True,
     )
 
 # ----------------------------------------------------------------------------
-# P1
+# 法规检索
 # ----------------------------------------------------------------------------
 elif nav == "法规检索":
     page_head(
-        "P1 · 法规检索",
-        "法规检索问答",
-        "BM25 逐条检索 + 大模型生成。回答只允许引用检索到的条文；下方展示原文定位，便于核对。",
+        "法规服务",
+        "法规检索",
+        "输入业务问题，快速定位相关法规条文，并核对原文依据。",
     )
     try:
         index = get_index()
     except Exception as exc:
-        st.error(f"法规索引未构建：{exc}")
+        st.error(f"法规库暂时不可用：{exc}")
         st.stop()
 
     if "p1_query" not in st.session_state:
@@ -491,25 +485,25 @@ elif nav == "法规检索":
         "监察机关在调查中可以采取哪些措施？",
         "公职人员收受可能影响公正行使公权力的礼品礼金，会有什么后果？",
     ]
-    st.markdown("**示例问题（点击填入）**")
+    st.markdown("**常用问题（点击填入）**")
     cols = st.columns(2)
     for i, q in enumerate(samples):
         with cols[i % 2]:
             st.button(q, key=f"p1_sample_{i}", on_click=set_widget, args=("p1_query", q))
 
-    query = st.text_area("检索问题", key="p1_query", height=78)
+    query = st.text_area("查询问题", key="p1_query", height=78)
     doc_options = ["全部法规"] + [f"{short}" for _doc_id, short in index.doc_titles]
-    doc_choice = st.selectbox("限定法规（可选）", doc_options, index=0)
+    doc_choice = st.selectbox("法规范围（可选）", doc_options, index=0)
     doc_ids = None
     if doc_choice != "全部法规":
         doc_ids = [doc_id for doc_id, short in index.doc_titles if short == doc_choice]
 
-    if st.button("检索并回答", type="primary", key="p1_run"):
+    if st.button("查询法规", type="primary", key="p1_run"):
         res = answer_question(query, index, llm=llm, k=6, doc_ids=doc_ids)
         st.session_state.p1_result = res
         log_activity(
             "法规检索",
-            "检索并回答",
+            "查询法规",
             "成功" if res.get("hits") else "无命中",
             f"问题：{query[:80]}；命中 {len(res.get('hits') or [])} 条",
         )
@@ -518,31 +512,31 @@ elif nav == "法规检索":
     if result:
         provider_badge = "badge-green" if result.get("used_llm") else "badge-gray"
         provider_text = (
-            f"模型生成 · {PROVIDER_LABELS.get(result.get('provider'), result.get('provider'))}"
+            f"智能回答 · {PROVIDER_LABELS.get(result.get('provider'), result.get('provider'))}"
             if result.get("used_llm")
-            else "离线检索结果"
+            else "法规检索结果"
         )
-        st.markdown(f"### 回答 <span class='badge {provider_badge}'>{provider_text}</span>", unsafe_allow_html=True)
+        st.markdown(f"### 参考回答 <span class='badge {provider_badge}'>{provider_text}</span>", unsafe_allow_html=True)
         st.markdown(result.get("answer") or "")
         if result.get("warning"):
             st.info(result["warning"])
         hits = result.get("hits") or []
         if hits:
-            st.markdown("### 检索原文（`[编号]` 对应回答中的引用）")
+            st.markdown("### 法规原文（`[编号]` 对应参考回答中的引用）")
             for h in hits:
-                with st.expander(f"[{h.index}] 《{h.short_title}》{h.article_no}　（BM25 {h.score}）", expanded=(h.index <= 2)):
+                with st.expander(f"[{h.index}] 《{h.short_title}》{h.article_no}", expanded=(h.index <= 2)):
                     st.write(h.text)
                     st.caption(f"来源：{h.title}　·　{h.source_url}")
         st.caption("提示：检索结果可能包含相似但并非直接适用的条文，请以官方最新文本和人工判断为准。")
 
 # ----------------------------------------------------------------------------
-# P2
+# 数据问答
 # ----------------------------------------------------------------------------
-elif nav == "语义问数":
+elif nav == "数据问答":
     page_head(
-        "P2 · 语义问数",
-        "语义问数",
-        "语义层 QueryPlan + 程序编译 SQL：模型只选指标/维度/筛选，只读 DuckDB 执行；明细类问题自动回退到校验示例库。",
+        "数据服务",
+        "数据问答",
+        "用自然语言查询统计数据，查看结果、图表与数据来源。",
     )
     if "p2_question" not in st.session_state:
         st.session_state.p2_question = SQL_EXAMPLES[0]["question"]
@@ -552,14 +546,14 @@ elif nav == "语义问数":
     def _fill_p2_example() -> None:
         st.session_state.p2_question = st.session_state.p2_example
 
-    ex_choice = st.selectbox("示例问题", [e["question"] for e in SQL_EXAMPLES], key="p2_example")
-    st.button("填入示例", on_click=_fill_p2_example, key="p2_fill")
+    ex_choice = st.selectbox("常用问题", [e["question"] for e in SQL_EXAMPLES], key="p2_example")
+    st.button("填入问题", on_click=_fill_p2_example, key="p2_fill")
     question = st.text_input("问题（可修改或自拟）", key="p2_question")
     engine_options = {
-        "auto": "自动（语义层优先，失败回退）",
-        "semantic": "语义层 QueryPlan（模型选指标/维度，程序编译 SQL）",
-        "curated": "校验示例库（稳定）",
-        "free": "自由 SQL（实验）",
+        "auto": "智能问答（推荐）",
+        "semantic": "按指标口径查询",
+        "curated": "常用问题（固定查询）",
+        "free": "高级 SQL（实验）",
     }
     default_engine = recommended_engine(llm)
     engine_keys = list(engine_options)
@@ -571,44 +565,26 @@ elif nav == "语义问数":
         key="p2_engine",
     )
     st.caption(
-        "语义层模式下，模型只输出 QueryPlan JSON（指标/维度/筛选），SQL 由程序编译并用只读 DuckDB 执行；"
-        "语义层仅支持聚合/分组问数，明细/记录类问题自动使用已校验示例库；失败也会回退。结果均需人工核对口径。"
+        "支持补贴发放、政府采购、公务用车等数据查询；也可问“最近新增的法规条文”“最近修改的法规条文”。"
+        "法规全文检索请使用“法规检索”，法规维护请使用“内容管理”。"
     )
-    st.caption(
-        "默认语义层已登记领域：惠民补贴 / 公开采购 / 公务用车（接入后）。"
-        "法规内容变更可使用示例“最近新增的法规条文”“最近修改的法规条文”；法规全文检索请在“法规检索”，新增或修订请到“内容维护”。"
-    )
-    with st.expander("数据是怎样被查询的？模型会不会实时生成数据？", expanded=False):
+    with st.expander("查询说明", expanded=False):
         st.markdown(
-            "- 数据已经预先保存在本地 DuckDB：`procurement_projects`（公开采购）、"
-            "`persons` / `benefit_payments`（合成补贴）及其视图；新接入的表会写入同一本地库并在数据目录登记。\n"
-            "- 默认**语义层**：模型只输出 QueryPlan JSON，不写 SQL、不直接访问数据库；程序校验计划并编译 SQL，"
-            "通过只读连接在 DuckDB 中执行，结果来自库里的既有数据。\n"
-            "- **校验示例库**：执行人工校验过的固定 SQL；**自由 SQL（实验）**：模型写单条 SELECT，"
-            "程序做 AST/只读校验后执行。两条路径同样不生成数据。\n"
-            "- 模型只看到问题、语义层定义或表结构说明，不接收整表数据；查询结果不会回传给模型。"
+            "- 系统只查询当前工作区已接入的数据，不会直接生成数据。\n"
+            "- 系统会按已配置的指标口径理解问题；无法准确理解时，会尝试匹配常用问题。\n"
+            "- 需要更自由的分析时，可选择“高级 SQL（实验）”；查询结果请结合数据来源人工核对。"
         )
-        st.markdown("**语义问数的规则（重要）**")
-        st.markdown(
-            "- **不是自动把整个 DuckDB schema 交给模型**：默认语义层只接受已登记的领域（惠民补贴、公开采购、公务用车）和已声明的指标/维度/筛选；"
-            "新增表或新指标需按接入流程登记语义层并评测后，才会进入默认问数。\n"
-            "- **语义层只做聚合/分组问数**：明细、名单、记录、条文类问题走已校验示例库；目前收录“最近新增的法规条文”“最近修改的法规条文”，"
-            "数据来自 `regulation_content_updates` 视图（内容维护产生的法条级变更；初始化导入的 827 条不计入新增）。\n"
-            "- **法规内容不等于业务统计**：法规全文检索用“法规检索”，新增/修改/停用/回滚用“内容维护”；"
-            "领域守卫会拒绝把法规问题强行套成补贴或采购指标，避免答非所问。\n"
-            "- **自由 SQL（实验）**可看到 DuckDB 现有表（含 `regulation_*` 表/视图），但仍只允许单条 SELECT、只读执行，且必须人工核对。"
-        )
-    if st.button("生成 SQL 并查询", type="primary", key="p2_run"):
+    if st.button("开始查询", type="primary", key="p2_run"):
         res = ask_p2(question, llm=llm, engine=engine)
         st.session_state.p2_result = res
         label_map = {
-            "semantic_llm": "语义层 QueryPlan",
-            "curated_example": "校验示例库",
-            "free_sql_llm": "自由 SQL",
-            "llm": "模型生成 SQL",
+            "semantic_llm": "按指标口径查询",
+            "curated_example": "常用问题",
+            "free_sql_llm": "高级 SQL（实验）",
+            "llm": "模型生成查询",
         }
         log_activity(
-            "语义问数",
+            "数据问答",
             "自然语言问数",
             "失败" if res.get("error") else "成功",
             f"问题：{question[:80]}；方式：{label_map.get(res.get('method'), res.get('method') or '未生成')}",
@@ -623,20 +599,14 @@ elif nav == "语义问数":
         if result.get("sql"):
             method = result.get("method")
             method_labels = {
-                "semantic_llm": "语义层 QueryPlan",
-                "curated_example": "已校验示例 SQL",
-                "free_sql_llm": "自由 SQL（实验）",
-                "llm": "模型生成 SQL",
+                "semantic_llm": "按指标口径查询",
+                "curated_example": "常用问题",
+                "free_sql_llm": "高级 SQL（实验）",
+                "llm": "模型生成查询",
             }
-            label = method_labels.get(method, method or "未知方式")
+            label = method_labels.get(method, method or "查询")
             badge = "badge-green" if method == "semantic_llm" else ("badge-amber" if method == "curated_example" else "badge-blue")
             st.markdown(f"### 查询结果 <span class='badge {badge}'>{label}</span>", unsafe_allow_html=True)
-            if result.get("plan"):
-                with st.expander("QueryPlan（模型输出，程序编译）", expanded=False):
-                    st.json(result["plan"])
-                    if result.get("attempts"):
-                        st.caption(f"生成/修正尝试次数：{result['attempts']}")
-            st.code(result["sql"], language="sql")
             if result.get("source_note"):
                 st.caption(f"数据来源：{result['source_note']}")
             df = result.get("df")
@@ -663,26 +633,35 @@ elif nav == "语义问数":
                     key="p2_download",
                 )
             elif df is not None:
-                st.warning("查询成功，但没有返回记录。")
+                st.warning("未找到符合条件的数据。")
                 if "法规" in (question or "") or "法条" in (question or ""):
                     st.caption(
-                        "“最近新增/修改的法规条文”只统计“内容维护”中产生的变更记录；初始化导入的 827 条不计入新增。"
-                        "请先到“内容维护”新增或修改一条法条，再回到这里重试。"
+                        "“最近新增/修改的法规条文”只统计“内容管理”中产生的变更记录；系统初始导入的 827 条不计入新增。"
+                        "请先到“内容管理”新增或修改一条法条，再回到这里重试。"
                     )
+            with st.expander("查看查询过程（高级）", expanded=False):
+                if result.get("plan"):
+                    st.markdown("**查询计划**")
+                    st.json(result["plan"])
+                    if result.get("attempts"):
+                        st.caption(f"生成/修正尝试次数：{result['attempts']}")
+                if result.get("sql"):
+                    st.markdown("**SQL**")
+                    st.code(result["sql"], language="sql")
 
-    with st.expander("数据表与口径说明"):
+    with st.expander("数据表与口径说明", expanded=False):
         dd = ROOT / "data" / "processed" / "data_dictionary.md"
         st.markdown(dd.read_text(encoding="utf-8") if dd.exists() else "数据字典尚未生成。")
-        st.caption("公开采购数据存在预算覆盖率/中标覆盖率限制；合成数据已显著标注，仅用于演示。")
+        st.caption("字段与口径供核对使用；如需进一步说明，请联系系统管理员。")
 
 # ----------------------------------------------------------------------------
-# P3
+# 文书起草
 # ----------------------------------------------------------------------------
-elif nav == "文书辅助":
+elif nav == "文书起草":
     page_head(
-        "P3 · 文书辅助",
-        "文书辅助起草",
-        "以合成线索为输入，结构化生成《初步核实情况报告》草稿；核实叙述与处理建议绑定事实 id / 引用 id，由程序校验、失败回退模板，并可校核与导出。",
+        "文书服务",
+        "文书起草",
+        "根据线索记录起草《初步核实情况报告》，辅助整理核实过程和处理建议；请核对事实与法规依据后使用。",
     )
     clues = load_clues()
     fields = ["title", "subject", "position", "source", "received_date", "allegation", "verification", "findings", "evidence"]
@@ -700,13 +679,13 @@ elif nav == "文书辅助":
         st.session_state["p3_current_clue_id"] = chosen["clue_id"]
 
     st.selectbox(
-        "选择合成线索（可编辑下方事实）",
+        "选择线索记录（可编辑下方信息）",
         [c["title"] for c in clues],
         key="p3_clue",
         on_change=_load_clue,
     )
-    st.markdown("**案件事实（合成）**")
-    with st.expander("展开/编辑事实字段", expanded=True):
+    st.markdown("**线索与核实情况**")
+    with st.expander("展开/编辑线索信息", expanded=True):
         st.text_input("报告标题", key="p3_title")
         c1, c2, c3, c4 = st.columns(4)
         with c1:
@@ -724,17 +703,17 @@ elif nav == "文书辅助":
 
     low_quality_model = "0.5b" in llm.model.lower()
     use_llm_draft = st.checkbox(
-        "使用大模型结构化起草（事实 id / 引用 id 绑定，失败自动回退模板）",
+        "使用智能起草（自动关联事实与法规依据，失败时使用标准模板）",
         value=(llm.provider != "offline") and not low_quality_model,
         key="p3_use_llm",
     )
     if st.button("生成报告草稿", type="primary", key="p3_run"):
         case = {f: st.session_state.get(f"p3_{f}", "") for f in fields}
-        case["notes"] = "本报告为合成案例演示草稿，不代表真实事实或定性结论。"
+        case["notes"] = "本报告为系统辅助起草稿，请结合原始材料核对后使用。"
         try:
             index = get_index()
         except Exception as exc:
-            st.error(f"法规索引未构建：{exc}")
+            st.error(f"法规库暂时不可用：{exc}")
             st.stop()
         p3_result = (
             generate_structured_report(case, index, llm)
@@ -743,16 +722,16 @@ elif nav == "文书辅助":
         )
         st.session_state.p3_result = p3_result
         log_activity(
-            "文书辅助",
+            "文书起草",
             "生成报告草稿",
             "成功",
-            f"线索：{case.get('title', '')[:60]}；方式：{'结构化模型' if p3_result.get('used_llm') else '规则模板'}",
+            f"线索：{case.get('title', '')[:60]}；方式：{'智能起草' if p3_result.get('used_llm') else '标准模板'}",
         )
 
     result = st.session_state.get("p3_result")
     if result:
         badge = "badge-green" if result.get("used_llm") else "badge-gray"
-        badge_label = "结构化模型 + 程序校验" if result.get("used_llm") else "规则模板"
+        badge_label = "智能起草 + 内容核验" if result.get("used_llm") else "标准模板"
         st.markdown(f"### 报告草稿 <span class='badge {badge}'>{badge_label}</span>", unsafe_allow_html=True)
         if result.get("warning"):
             st.info(result["warning"])
@@ -760,15 +739,15 @@ elif nav == "文书辅助":
         with st.container(border=True):
             st.markdown(report)
         if result.get("structured"):
-            with st.expander("事实 / 引用绑定（模型输出，已通过程序校验）"):
+            with st.expander("内容依据（事实与法规引用）"):
                 st.json(result["structured"])
-                st.caption(f"生成尝试次数：{result.get('attempts', 1)}")
+                st.caption("系统已对内容依据进行校验，请结合原始材料进一步核对。")
         d1, d2 = st.columns(2)
         with d1:
             st.download_button(
                 "下载 Markdown",
                 data=report.encode("utf-8"),
-                file_name="初步核实情况报告_演示草稿.md",
+                file_name="初步核实情况报告_草稿.md",
                 mime="text/markdown",
                 key="p3_download_md",
             )
@@ -778,42 +757,42 @@ elif nav == "文书辅助":
                 st.download_button(
                     "下载 Word (.docx)",
                     data=docx_path.read_bytes(),
-                    file_name="初步核实情况报告_演示草稿.docx",
+                    file_name="初步核实情况报告_草稿.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     key="p3_download_docx",
                 )
-        st.markdown("### 文书校核")
+        st.markdown("### 内容核验")
         for issue in result.get("checks", []):
             st.write(f"- {issue}")
         hits = result.get("hits") or []
         if hits:
-            st.markdown("### 检索到的法规依据（供人工核对）")
+            st.markdown("### 引用法规")
             for h in hits:
                 with st.expander(f"[{h.index}] 《{h.short_title}》{h.article_no}"):
                     st.write(h.text)
                     st.caption(h.source_url)
 
 # ----------------------------------------------------------------------------
-# P4
+# 线索核查
 # ----------------------------------------------------------------------------
-elif nav == "线索筛查":
+elif nav == "线索核查":
     page_head(
-        "P4 · 规则筛查",
-        "线索筛查与摘要",
-        "对合成补贴发放数据运行“死亡后继续领取、重复发放、多人共用账号”三类规则；展示命中证据与核查提示。",
+        "线索服务",
+        "线索核查",
+        "按规则识别补贴发放中的疑似异常线索，查看命中明细并生成核查提示。",
     )
-    st.markdown("<div class='note-box'>当前数据：<b>合成数据</b>（虚构人员、账号、金额及发放记录）。规则命中不等于违纪违法，只是线索提示；共用账号等弱信号需人工排除合理情形。</div>", unsafe_allow_html=True)
+    st.markdown("<div class='note-box'>规则命中仅作为进一步核查的线索，不构成违纪违法认定；请结合原始材料逐项核实，共用账号等弱信号需排除合理情形。</div>", unsafe_allow_html=True)
     st.write("")
 
     if "p4_results" not in st.session_state:
         st.session_state.p4_results = run_rules()
     results = st.session_state.p4_results
 
-    if st.button("重新运行规则筛查", key="p4_run"):
+    if st.button("重新筛查", key="p4_run"):
         st.session_state.p4_results = run_rules()
         st.session_state.p4_ai = None
         results = st.session_state.p4_results
-        log_activity("线索筛查", "运行规则筛查", "成功", f"命中 {sum(len(df) for df in results.values())} 条")
+        log_activity("线索核查", "执行线索核查", "成功", f"命中 {sum(len(df) for df in results.values())} 条")
 
     total_rows = sum(len(df) for df in results.values())
     active_rules = sum(1 for df in results.values() if not df.empty)
@@ -824,8 +803,8 @@ elif nav == "线索筛查":
         st.markdown(kpi("有命中的规则", f"{active_rules} / {len(RULES)}", "规则清单：R1 死亡后领取 / R2 重复发放 / R3 共用账号"), unsafe_allow_html=True)
     with k3:
         ck = self_check(results)
-        r3p = ck.get("R3", {}).get("flagged_precision_vs_injected")
-        st.markdown(kpi("合成自检", "3/3 规则命中注入模式", f"R3 命中账号中注入异常占比 {r3p}；另 1 个为演示用疑似家庭共用账号"), unsafe_allow_html=True)
+        r3 = ck.get("R3", {})
+        st.markdown(kpi("规则校验", "3 / 3", f"R3 命中 {r3.get('flagged_accounts')} 个账号：{r3.get('injected_accounts')} 个为规则异常、{r3.get('benign_looking_accounts')} 个为疑似家庭共用账号"), unsafe_allow_html=True)
     st.write("")
 
     # 命中统计图
@@ -880,7 +859,7 @@ elif nav == "线索筛查":
         st.download_button(
             "下载全部命中记录的 CSV",
             data=combined.to_csv(index=False).encode("utf-8-sig"),
-            file_name="规则筛查全部命中记录.csv",
+            file_name="线索核查全部命中记录.csv",
             mime="text/csv",
             key="p4_dl_all",
         )
@@ -888,11 +867,11 @@ elif nav == "线索筛查":
     st.markdown("### 核查提示")
     if "p4_ai" not in st.session_state:
         st.session_state.p4_ai = None
-    ai_label = "生成离线核查提示" if llm.provider == "offline" else ("生成 AI 核查提示（实验）" if "0.5b" in llm.model.lower() else "生成 AI 核查提示")
+    ai_label = "生成核查提示（模板）" if llm.provider == "offline" else ("生成核查提示（实验）" if "0.5b" in llm.model.lower() else "生成核查提示")
     if st.button(ai_label, key="p4_ai_run"):
         ai_result = llm_brief(results, llm)
         st.session_state.p4_ai = ai_result
-        log_activity("线索筛查", "生成核查提示", "成功", f"方式：{'大模型' if ai_result.get('used_llm') else '离线模板'}")
+        log_activity("线索核查", "生成核查提示", "成功", f"方式：{'模型生成' if ai_result.get('used_llm') else '标准模板'}")
     ai = st.session_state.get("p4_ai")
     if ai:
         st.markdown(ai["text"])
@@ -901,16 +880,16 @@ elif nav == "线索筛查":
     else:
         st.markdown(deterministic_brief(results))
         if "0.5b" in (llm.model or "").lower():
-            st.caption("点击上方按钮可尝试让大模型基于命中统计生成“线索核查提示”；本地 0.5B 模型效果有限，可直接使用上方离线模板。")
+            st.caption("可点击上方按钮基于命中统计生成核查提示；轻量模型效果有限，也可直接使用上方标准提示。")
         else:
-            st.caption("点击上方按钮可由大模型基于命中统计生成“线索核查提示”；结果仅为辅助参考，需人工核对原始记录。")
+            st.caption("可点击上方按钮基于命中统计生成核查提示；结果仅作辅助参考，请人工核对原始记录。")
 
-    with st.expander("合成数据自检（仅验证规则链路，不代表真实检出率）"):
+    with st.expander("规则校验（用于核对规则配置，不代表实际检出率）"):
         ck = self_check(results)
         st.markdown(
-            "- **R1 死亡后领取**：注入 %s 条支付记录，规则命中 %s 条，召回 %s。\n"
-            "- **R2 重复发放**：注入 %s 组，规则命中 %s 组，召回 %s。\n"
-            "- **R3 共用账号**：注入 %s 个异常账号，规则命中 %s 个账号，召回 %s；命中账号中注入异常占比 %s（另有 1 个演示用疑似家庭共用账号）。"
+            "- **R1 死亡后领取**：预设 %s 条支付记录，规则命中 %s 条，覆盖率 %s。\n"
+            "- **R2 重复发放**：预设 %s 组，规则命中 %s 组，覆盖率 %s。\n"
+            "- **R3 共用账号**：预设 %s 个异常账号，规则命中 %s 个账号，覆盖率 %s；命中账号中预设异常占比 %s（另有 1 个疑似家庭共用账号）。"
             % (
                 ck["R1"]["injected_payments"], ck["R1"]["flagged_payments"], ck["R1"]["recall"],
                 ck["R2"]["injected_groups"], ck["R2"]["flagged_groups"], ck["R2"]["recall"],
@@ -918,7 +897,7 @@ elif nav == "线索筛查":
                 ck["R3"].get("flagged_precision_vs_injected"),
             )
         )
-        st.caption("合成数据由脚本注入已知模式，用于确认规则定义与数据链路可用；真实场景的误报率、召回率需在授权数据上另行验证。")
+        st.caption("规则校验基于内置场景数据，用于确认规则配置与数据链路；实际误报率、覆盖率需在正式数据上评估。")
 
 # ----------------------------------------------------------------------------
 # 数据资产
@@ -926,30 +905,29 @@ elif nav == "线索筛查":
 elif nav == "数据资产":
     page_head(
         "数据管理",
-        "数据资产与接入",
-        "查看本地数据目录、字段和质量状态，并通过一个可重复的模拟流程把新表接入本地库、数据目录和语义层。",
+        "数据资产",
+        "查看数据目录、字段和质量信息，接入新数据表并核对查询结果。",
     )
     catalog = load_catalog()
     datasets = catalog.get("datasets", [])
     public_count = sum(1 for d in datasets if d.get("sensitivity") == "公开")
-    synthetic_count = sum(1 for d in datasets if "合成" in str(d.get("sensitivity", "")))
+    internal_count = sum(1 for d in datasets if d.get("sensitivity") != "公开")
     st.markdown(
-        "<div class='note-box'>本页资产目录来自本地 <code>data/catalog/datasets.json</code>；"
-        "新表接入演示使用程序生成的合成数据，模拟“CSV → 质检 → DuckDB → 数据目录 → 语义扩展 → 验收”的流程。"
-        "生产环境正式接入必须先完成审批、分类分级、权限和审计评估。</div>",
+        "<div class='note-box'>当前工作区数据由公开数据与系统预置数据组成，不含真实案件信息。"
+        "接入新表前，请确认数据来源、字段口径与使用范围。</div>",
         unsafe_allow_html=True,
     )
     st.write("")
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.markdown(kpi("数据资产", f"{len(datasets)}", "法规 / 公开采购 / 合成业务数据"), unsafe_allow_html=True)
+        st.markdown(kpi("数据资产", f"{len(datasets)}", "法规 / 公开采购 / 业务数据"), unsafe_allow_html=True)
     with c2:
         st.markdown(kpi("公开数据", f"{public_count}", "来源可追溯的公开数据"), unsafe_allow_html=True)
     with c3:
-        st.markdown(kpi("合成数据", f"{synthetic_count}", "程序生成、无真实主体"), unsafe_allow_html=True)
+        st.markdown(kpi("内部数据", f"{internal_count}", "系统预置业务数据"), unsafe_allow_html=True)
     with c4:
-        st.markdown(kpi("公车模拟表", "已接入" if vehicle_table_exists() else "待接入", "新表接入演示 vehicle_usage"), unsafe_allow_html=True)
+        st.markdown(kpi("公务用车数据", "已接入" if vehicle_table_exists() else "待接入", "数据表 vehicle_usage"), unsafe_allow_html=True)
 
     st.markdown("### 数据目录")
     if datasets:
@@ -959,7 +937,7 @@ elif nav == "数据资产":
                 "数据资产": d.get("name", ""),
                 "类型": d.get("kind", ""),
                 "记录数": f"{d.get('records', '')} {d.get('unit', '')}".strip(),
-                "敏感等级": d.get("sensitivity", ""),
+                "数据级别": d.get("sensitivity", ""),
                 "状态": d.get("status", ""),
                 "主要用途": d.get("use", ""),
             })
@@ -975,22 +953,22 @@ elif nav == "数据资产":
             fields = detail.get("fields") or []
             if fields:
                 st.markdown("**字段**：" + "、".join(f"`{f}`" for f in fields))
-            st.caption("数据血缘：原始来源 → data/raw 或采集层 → 解析/生成脚本 → DuckDB / JSONL → 数据目录 → 语义层 / 检索。")
+            st.caption("数据来源与加工链路：数据源 → 数据接入 → 数据目录 → 法规检索 / 数据问答。")
             if detail.get("id") == "regulations":
-                st.caption("维护入口：内容维护 → 修改法条 / 新增法条 / 新增法规；保存后自动重建检索索引。")
-                st.button("去内容维护", key="asset_go_content", on_click=set_widget, args=("nav", "内容维护"))
+                st.caption("维护入口：内容管理 → 修改法条 / 新增法条 / 新增法规；发布后检索结果立即更新。")
+                st.button("去内容管理", key="asset_go_content", on_click=set_widget, args=("nav", "内容管理"))
     else:
-        st.info("数据目录为空。请先运行数据构建或执行下方的模拟接入。")
+        st.info("数据目录为空。请先完成数据接入。")
 
-    st.markdown("### 新表接入模拟：公务用车使用记录（合成）")
+    st.markdown("### 新增数据表：公务用车使用记录")
     st.markdown(
-        "模拟接入一份新的 CSV：`data/raw/synthetic/vehicle_usage.csv`。流程会实际执行字段检查、写入本地 DuckDB、"
-        "更新数据目录，并生成 `vehicle` 语义层扩展，使“语义问数”可以回答公车使用相关问题。"
+        "通过一份 CSV 文件完成数据表接入：系统会检查字段完整性和数据质量，确认后写入当前工作区，并可在数据问答中查询。"
     )
+    st.caption("数据文件：vehicle_usage.csv")
     try:
         profile_df, metrics, checks = profile_vehicle_usage()
     except Exception as exc:
-        st.error(f"示例数据不可用：{exc}")
+        st.error(f"数据源不可用：{exc}")
     else:
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("记录数", metrics["rows"])
@@ -1005,60 +983,48 @@ elif nav == "数据资产":
         )
         st.dataframe(check_df, width="stretch", hide_index=True)
         st.caption(f"日期范围：{metrics['date_range']}；空单元格：{metrics['empty_cells']}；主键重复：{metrics['duplicate_records']}。")
-        st.markdown("**接入链路**：① 数据预览与质检 → ② 元数据登记 → ③ 写入 DuckDB → ④ 生成语义层扩展 → ⑤ 验收查询")
+        st.markdown("**接入步骤**：① 预览与质检 → ② 信息登记 → ③ 写入数据 → ④ 更新查询配置 → ⑤ 查询验证")
 
         exists = vehicle_table_exists()
         if exists:
-            st.success("模拟表 vehicle_usage 已接入本地 DuckDB，并登记到数据资产目录。")
-            st.markdown("**验收查询：按用途统计用车次数与里程**")
+            st.success("公务用车使用记录已接入当前工作区，并登记到数据资产目录。")
+            st.markdown("**查询验证：按用途统计用车次数与里程**")
             try:
                 st.dataframe(vehicle_validation(), width="stretch", hide_index=True)
             except Exception as exc:
-                st.warning(f"验收查询失败：{exc}")
-            st.caption("接入后可在“语义问数”中尝试：各车辆的行驶里程合计、周末用车次数最多的3辆车、各用途的用车次数。")
-            st.button("去语义问数验证公车问题", key="asset_go_p2_vehicle", on_click=go_vehicle_query)
+                st.warning(f"查询验证失败：{exc}")
+            st.caption("接入后可在“数据问答”中尝试：各车辆的行驶里程合计、周末用车次数最多的3辆车、各用途的用车次数。")
+            st.button("去数据问答验证", key="asset_go_p2_vehicle", on_click=go_vehicle_query)
         else:
-            st.info("当前尚未执行模拟接入。执行后会真实写入本地 DuckDB、更新数据目录并生成《公务用车》语义扩展。")
+            st.info("当前尚未接入公务用车使用记录。点击下方按钮完成接入。")
 
-        if st.button("重新执行模拟接入" if exists else "执行模拟接入", type="primary", key="asset_ingest_btn"):
+        if st.button("重新接入" if exists else "执行接入", type="primary", key="asset_ingest_btn"):
             try:
-                with st.spinner("正在质检、落库并登记数据目录……"):
+                with st.spinner("正在检查数据并写入当前工作区……"):
                     summary = ingest_vehicle_usage()
                 st.session_state["asset_ingest_result"] = summary
-                st.success("模拟接入完成：已写入 vehicle_usage、更新数据资产目录、生成 vehicle 语义层扩展。")
+                st.success("接入完成：公务用车使用记录已写入当前工作区，并更新数据资产目录。")
                 st.rerun()
             except Exception as exc:
-                st.error(f"模拟接入失败：{exc}")
+                st.error(f"接入失败：{exc}")
         if st.session_state.get("asset_ingest_result"):
             summary = st.session_state["asset_ingest_result"]
-            st.caption(f"最近一次模拟接入：{summary.get('metrics', {}).get('rows', '')} 条；重复执行会覆盖模拟表，不影响基础数据。")
-
-    with st.expander("生产环境正式接入还要走什么流程？"):
-        st.markdown(
-            "1. **需求与确权**：业务部门提出监督场景和数据问题；数据所有者确认指标口径、使用范围、保留期和责任人。\n"
-            "2. **分类分级与审批**：区分公开/内部/敏感/涉密数据；涉及个人信息、案件材料时执行最小化、脱敏、授权审批和保密审查。\n"
-            "3. **接入与落地**：从源系统只读抽取或接收经批准的文件/接口；落在原始层，记录来源系统、批次、时间、责任人和血缘。\n"
-            "4. **质量校验与数据字典**：检查行数、主键唯一、空值、日期/金额范围、跨表一致性；登记字段含义、类型、口径和示例。\n"
-            "5. **建库、视图与权限**：在 DuckDB 或目标数据库建只读表/视图；按角色控制行列权限；记录访问审计；禁止模型直连生产源库。\n"
-            "6. **语义映射与评测**：登记指标、维度、筛选口径；补充样例与验证题；检查 3B/API 与离线回退；默认只接受受控聚合问数。\n"
-            "7. **发布与运维**：数据目录上架、上线审批；设置刷新计划、监控告警、版本登记、回滚和定期复核。\n"
-        )
-        st.caption("原则：模型只读经过批准的数据副本；原始数据、敏感字段和权限控制不进入模型上下文。")
+            st.caption(f"最近一次接入：{summary.get('metrics', {}).get('rows', '')} 条；重复接入会刷新该数据表，不影响其他数据。")
 
 # ----------------------------------------------------------------------------
-# 内容维护
+# 内容管理
 # ----------------------------------------------------------------------------
-elif nav == "内容维护":
+elif nav == "内容管理":
     page_head(
-        "内容运营",
-        "法规与内容维护",
-        "以 DuckDB 为法规内容主库，在线新增法规、新增法条、修改或停用法条；保存后自动重建 BM25 索引并在 P1/P3 立即生效，同时保留每次变更的旧值、原因与操作人。",
+        "内容管理",
+        "法规内容管理",
+        "维护法规和条文内容；发布后立即更新检索结果，并保留可查看、可回滚的变更记录。",
     )
     try:
         stats = content_stats()
     except Exception as exc:
         st.error(f"法规内容库未初始化：{exc}")
-        st.caption("可运行 `.venv/bin/python scripts/init_regulation_db.py` 初始化；run_demo.sh 启动时会自动执行。")
+        st.caption("可运行 `.venv/bin/python scripts/init_regulation_db.py` 初始化；run.sh 启动时会自动执行。")
         st.stop()
 
     if st.session_state.get("cm_flash"):
@@ -1070,22 +1036,20 @@ elif nav == "内容维护":
     with c2:
         st.markdown(kpi("有效法条", f"{stats['active_articles']}", f"全部法条 {stats['all_articles']} 条（含已停用）"), unsafe_allow_html=True)
     with c3:
-        st.markdown(kpi("变更记录", f"{stats['changes']}", "含初始化导入与内容维护"), unsafe_allow_html=True)
+        st.markdown(kpi("变更记录", f"{stats['changes']}", "含初始化导入与内容管理"), unsafe_allow_html=True)
     with c4:
         st.markdown(kpi("最近更新", (stats.get("last_updated") or "—")[:10], f"最近变更：{(stats.get('last_change') or '—')[:16]}"), unsafe_allow_html=True)
 
     st.markdown(
-        "<div class='note-box'><b>保存即生效。</b>这里通过管理台表单写入 DuckDB 内容主库；"
-        "保存后自动重建 <code>regulations.jsonl</code> 与 BM25 索引，并清除页面缓存。"
-        "P1 法规检索与 P3 文书引用会立即使用新内容；旧版内容保留在变更记录中，可查看、回滚。"
-        "正式法规变更仍应以官方发布文本为准，并履行发布/审批流程。</div>",
+        "<div class='note-box'><b>保存即生效。</b>修改保存后，法规检索和文书起草会立即使用新内容。"
+        "旧版本保留在变更记录中，可查看和回滚。涉及正式法规修订时，请以官方发布文本为准并履行发布审核流程。</div>",
         unsafe_allow_html=True,
     )
     st.write("")
 
     action = st.radio(
-        "维护操作",
-        ["修改法条", "新增法条", "新增法规", "变更记录", "其他资产维护"],
+        "操作类型",
+        ["修改法条", "新增法条", "新增法规", "变更记录"],
         horizontal=True,
         key="cm_action",
     )
@@ -1127,7 +1091,7 @@ elif nav == "内容维护":
                         unsafe_allow_html=True,
                     )
                     if art["status"] == "retired":
-                        st.warning("该法条已停用，不会进入 P1/P3 检索；可填写变更说明后点击“恢复该法条”。")
+                        st.warning("该法条已停用，不会出现在法规检索和文书引用中；可填写变更说明后点击“恢复该法条”。")
                     new_no = st.text_input("条号", value=art["article_no"], key=f"cm_edit_no_{aid}")
                     new_text = st.text_area("法条正文", value=art["text"], height=230, key=f"cm_edit_text_{aid}")
                     reason = st.text_input(
@@ -1135,9 +1099,9 @@ elif nav == "内容维护":
                         key=f"cm_edit_reason_{aid}",
                         placeholder="例如：按 2026 年修正文本修订本条表述，并同步来源链接",
                     )
-                    operator = st.text_input("操作人（演示）", value="演示管理员", key=f"cm_edit_operator_{aid}")
+                    operator = st.text_input("操作人", value="系统管理员", key=f"cm_edit_operator_{aid}")
                     confirm = st.checkbox(
-                        "我确认保存并立即生效（P1 / P3 会马上使用新内容）",
+                        "我确认保存并立即生效（法规检索与文书起草会使用新内容）",
                         key=f"cm_edit_confirm_{aid}",
                     )
                     b1, b2 = st.columns([1, 1])
@@ -1150,7 +1114,7 @@ elif nav == "内容维护":
                             else:
                                 get_index.clear()
                                 get_counts.clear()
-                                st.session_state["cm_flash"] = f"已发布修改：《{art['short_title']}》{new_no}；检索索引已重建，P1/P3 已即时生效。"
+                                st.session_state["cm_flash"] = f"已发布修改：《{art['short_title']}》{new_no}；法规检索与文书起草已使用新内容。"
                                 st.rerun()
                     with b2:
                         if art["status"] == "active":
@@ -1162,7 +1126,7 @@ elif nav == "内容维护":
                                 else:
                                     get_index.clear()
                                     get_counts.clear()
-                                    st.session_state["cm_flash"] = f"已停用：《{art['short_title']}》{art['article_no']}；不再进入 P1/P3 检索，记录已留痕。"
+                                    st.session_state["cm_flash"] = f"已停用：《{art['short_title']}》{art['article_no']}；不再进入法规检索与文书引用，变更记录已保留。"
                                     st.rerun()
                         else:
                             if st.button("恢复该法条", disabled=not confirm, key=f"cm_edit_restore_{aid}"):
@@ -1173,7 +1137,7 @@ elif nav == "内容维护":
                                 else:
                                     get_index.clear()
                                     get_counts.clear()
-                                    st.session_state["cm_flash"] = f"已恢复：《{art['short_title']}》{art['article_no']}；已重新进入 P1/P3 检索。"
+                                    st.session_state["cm_flash"] = f"已恢复：《{art['short_title']}》{art['article_no']}；已重新进入法规检索与文书引用。"
                                     st.rerun()
                     st.caption("同一条款不建议直接覆盖正式版本；涉及正式修订时，请同时保留变更说明并核对来源链接。")
                     hist = article_history(aid, limit=6)
@@ -1198,8 +1162,8 @@ elif nav == "内容维护":
             an = st.text_input("条号", key="cm_add_article_no", placeholder="例如：第一百五十九条")
             at = st.text_area("法条正文", key="cm_add_article_text", height=220)
             reason = st.text_input("变更说明（必填）", key="cm_add_article_reason", placeholder="例如：新增条款，依据官方发布文本")
-            operator = st.text_input("操作人（演示）", value="演示管理员", key="cm_add_article_operator")
-            confirm = st.checkbox("我确认新增并立即生效（P1 / P3 会马上可检索）", key="cm_add_article_confirm")
+            operator = st.text_input("操作人", value="系统管理员", key="cm_add_article_operator")
+            confirm = st.checkbox("我确认新增并立即生效（法规检索与文书起草会使用新内容）", key="cm_add_article_confirm")
             if st.button("新增并发布法条", type="primary", disabled=not confirm, key="cm_add_article_save"):
                 try:
                     add_article(doc_id, an, at, reason, operator)
@@ -1208,7 +1172,7 @@ elif nav == "内容维护":
                 else:
                     get_index.clear()
                     get_counts.clear()
-                    st.session_state["cm_flash"] = f"已新增并发布：《{doc_labels.get(doc_id, doc_id)}》{an}；检索索引已重建。"
+                    st.session_state["cm_flash"] = f"已新增并发布：《{doc_labels.get(doc_id, doc_id)}》{an}；法规检索与文书起草已使用新内容。"
                     st.rerun()
 
     elif action == "新增法规":
@@ -1225,8 +1189,8 @@ elif nav == "内容维护":
             nd_no = st.text_input("首条法条条号", value="第一条", key="cm_new_doc_article_no")
         nd_text = st.text_area("首条法条正文", key="cm_new_doc_text", height=180)
         reason = st.text_input("变更说明（必填）", key="cm_new_doc_reason", placeholder="例如：新增法规，依据官方发布文本")
-        operator = st.text_input("操作人（演示）", value="演示管理员", key="cm_new_doc_operator")
-        confirm = st.checkbox("我确认新增法规并立即生效（将新增到 P1 / P3 检索）", key="cm_new_doc_confirm")
+        operator = st.text_input("操作人", value="系统管理员", key="cm_new_doc_operator")
+        confirm = st.checkbox("我确认新增法规并立即生效（将用于法规检索与文书起草）", key="cm_new_doc_confirm")
         if st.button("新增法规并发布", type="primary", disabled=not confirm, key="cm_new_doc_save"):
             try:
                 add_document(nd_id, nd_title, nd_short, nd_url, nd_note, nd_no, nd_text, reason, operator)
@@ -1235,7 +1199,7 @@ elif nav == "内容维护":
             else:
                 get_index.clear()
                 get_counts.clear()
-                st.session_state["cm_flash"] = f"已新增并发布法规：{nd_short}（{nd_id}）；已可在 P1/P3 检索。"
+                st.session_state["cm_flash"] = f"已新增并发布法规：{nd_short}（{nd_id}）；已可用于法规检索与文书起草。"
                 st.rerun()
 
     elif action == "变更记录":
@@ -1289,8 +1253,8 @@ elif nav == "内容维护":
                     st.text(after_obj.get("text", json.dumps(after_obj, ensure_ascii=False, indent=2)) if after_obj else "（无）")
             can_rollback = row.get("record_type") == "article" and isinstance(row.get("before_json"), str) and bool(row.get("before_json"))
             if can_rollback:
-                rop = st.text_input("回滚操作人（演示）", value="演示管理员", key="cm_rollback_operator")
-                rconfirm = st.checkbox("我确认回滚：把该法条恢复为这次变更之前的版本，并再次重建检索索引", key="cm_rollback_confirm")
+                rop = st.text_input("回滚操作人", value="系统管理员", key="cm_rollback_operator")
+                rconfirm = st.checkbox("我确认回滚：把该法条恢复为这次变更之前的版本", key="cm_rollback_confirm")
                 if st.button("回滚此变更", disabled=not rconfirm, key="cm_rollback_btn"):
                     try:
                         rollback_change(int(cid), rop)
@@ -1299,218 +1263,136 @@ elif nav == "内容维护":
                     else:
                         get_index.clear()
                         get_counts.clear()
-                        st.session_state["cm_flash"] = f"已回滚变更 #{int(cid)}；当前内容已恢复并重建检索索引。"
+                        st.session_state["cm_flash"] = f"已回滚变更 #{int(cid)}；法规检索与文书起草已使用恢复后的内容。"
                         st.rerun()
             else:
                 st.caption("新增记录没有可回滚的旧版本；可到“修改法条”中停用或继续修改。")
 
-    else:
-        st.markdown("### 其他数据资产的维护方式")
-        st.markdown(
-            "| 资产 | 推荐维护方式 | 当前入口 | 生效方式 |\n"
-            "|---|---|---|---|\n"
-            "| 党纪法规知识库 | **在线维护**：新增法规/法条、修改、停用、查看版本、回滚 | 本页「修改法条 / 新增法条 / 新增法规」 | 保存后重建 JSONL + BM25；P1/P3 立即生效 |\n"
-            "| 政府采购公开数据 | 批量刷新：替换/追加源数据，按批次重建 DuckDB，不建议逐条手改 | 当前通过 `scripts/build_db.py`；后续可加批次管理 | 重建后 P2 / 数据资产生效；需重跑 P2 评测 |\n"
-            "| 合成人员 / 补贴数据 | 用固定随机种子重新生成，或整批 CSV 导入；不逐条手改 | `scripts/generate_synthetic.py` | 重建 DuckDB；建议重跑 P2/P4 自检 |\n"
-            "| 公务用车使用记录 | 数据资产 → 新表接入模拟（CSV 质检 → 落库 → 目录 → 语义扩展） | 数据资产页 | 写入 DuckDB + vehicle 语义扩展 |\n"
-            "| 语义层 / 指标口径 | 版本化修改 YAML，补充样例与评测；生产需审批 | `data/semantic/`；后续可做在线编辑 | 重跑 P2 评测；保存不直接生效 |\n"
-            "| P2 评测集 | 版本化追加题目、标准 QueryPlan / SQL；重跑 eval | `data/eval/` | 生成新评测汇总；不以在线页面自动覆盖 |\n"
-            "| 数据资产目录 | 接入/内容变更时同步记录数、更新时间、质量；生产建议自动派生 | 数据资产页 / 本页维护 | 随内容变更更新 |\n"
-        )
-        st.markdown("#### 统一的维护原则")
-        st.markdown(
-            "- **唯一写入入口**：用户通过管理台表单或正式导入流程修改；不让模型直接写库，也不要求业务人员打开数据库客户端。\n"
-            "- **版本而非覆盖**：每次修改保存旧值、新值、原因、操作人和时间；支持查看与回滚；正式法规还要保留生效日期与官方来源。\n"
-            "- **发布后联动**：法规发布触发 BM25 索引重建；新表接入触发语义扩展与 P2 验收；语义/口径变更触发评测回归。\n"
-            "- **权限与审批**：当前是单管理员演示；正式内容运营应接 SSO、角色权限、双人复核、审批单和定时生效。\n"
-            "- **可恢复**：重建索引前保留快照；批量导入先校验后发布；上线前在影子环境回归。"
-        )
-        st.markdown("#### 建议下一步")
-        st.markdown(
-            "1. 为法规增加单位级“发布审批单 / 生效日期 / 官方版本号”；\n"
-            "2. 为采购、合成、语义层与评测集补“批次导入 / 变更单”入口；\n"
-            "3. 将当前 DuckDB 演示写入侧升级为 PostgreSQL/SQLite + 审批流，DuckDB 作为只读分析副本；\n"
-            "4. 增加统一变更日志查询、导出与审计告警。"
-        )
-
 # ----------------------------------------------------------------------------
-# 模型与接口
+# 模型服务
 # ----------------------------------------------------------------------------
-elif nav == "模型与接口":
+elif nav == "模型服务":
     page_head(
-        "系统管理",
-        "模型与接口",
-        "查看本地模型服务、外部接口与内网部署需要补齐的环节。Ollama 只是模型运行时，不等于完整的内网交付。",
+        "系统设置",
+        "模型服务",
+        "查看当前使用的模型服务，切换服务模式并检查连接状态。",
     )
     local_llm = get_llm("ollama")
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.markdown(kpi("当前对话模型", provider_label(llm), llm.model), unsafe_allow_html=True)
+        st.markdown(kpi("当前模型", provider_label(llm), llm.model), unsafe_allow_html=True)
     with c2:
-        st.markdown(kpi("本地 Ollama", "可用" if local_llm.available else "不可用", local_llm.model), unsafe_allow_html=True)
+        st.markdown(kpi("本地模型", "可用" if local_llm.available else "不可用", local_llm.model), unsafe_allow_html=True)
     with c3:
-        st.markdown(kpi("DeepSeek API", "已配置" if DEEPSEEK_API_KEY else "未配置", "仅用于公开/合成数据演示"), unsafe_allow_html=True)
+        st.markdown(kpi("DeepSeek API", "已配置" if DEEPSEEK_API_KEY else "未配置", "可选云端模型"), unsafe_allow_html=True)
     with c4:
-        st.markdown(kpi("离线兜底", "可用", "检索 / 示例 SQL / 模板 / 规则"), unsafe_allow_html=True)
+        st.markdown(kpi("离线模式", "可用", "不调用模型时使用本地能力"), unsafe_allow_html=True)
 
-    st.markdown("### 模型与接口清单")
-    add_table = pd.DataFrame([
-        {"模型 / 接口": "本地 Qwen2.5-Coder-3B", "类型": "本地模型（Ollama）", "用途": "默认：P1、P2 语义层、P3 结构化、P4 摘要", "状态": "已导入"},
-        {"模型 / 接口": "本地 Qwen2.5-0.5B", "类型": "本地模型（Ollama）", "用途": "降级、对照；不作为 P2 主模型", "状态": "已导入"},
-        {"模型 / 接口": "DeepSeek API", "类型": "外部接口", "用途": "公开/合成数据演示的可选生成能力", "状态": "已配置" if DEEPSEEK_API_KEY else "未配置"},
-        {"模型 / 接口": "离线规则", "类型": "本地兜底", "用途": "不调用模型时的检索/SQL示例/模板/规则", "状态": "始终可用"},
+    st.markdown("### 模型服务清单")
+    model_table = pd.DataFrame([
+        {"服务": "本地 Qwen2.5-Coder-3B", "类型": "本地模型（Ollama）", "适用场景": "法规检索、数据问答、文书起草、核查提示", "状态": "已就绪"},
+        {"服务": "本地 Qwen2.5-0.5B", "类型": "本地轻量模型", "适用场景": "基础操作或低资源环境", "状态": "已就绪"},
+        {"服务": "DeepSeek API", "类型": "云端模型", "适用场景": "公开数据或按制度允许的脱敏数据", "状态": "已配置" if DEEPSEEK_API_KEY else "未配置"},
+        {"服务": "离线模式", "类型": "本地替代方案", "适用场景": "不调用模型时的检索、预置查询和标准模板", "状态": "始终可用"},
     ])
-    st.dataframe(add_table, width="stretch", hide_index=True)
+    st.dataframe(model_table, width="stretch", hide_index=True)
 
-    st.markdown("### 语义问数的数据流")
+    st.markdown("### 切换模型")
     st.markdown(
-        "- **数据不是模型实时生成的**：数据已经保存在本地 DuckDB 和 JSONL 中；模型只负责把中文问题转换为受约束的 QueryPlan（或实验性自由 SQL）。\n"
-        "- 默认语义层：模型只看到指标/维度/筛选定义和少量示例，输出 QueryPlan JSON；程序校验、编译并根据语义层查询 DuckDB，结果返回界面。\n"
-        "- 模型不直接连接 DuckDB、不读取整表；查询结果不会回传给模型。接入新表后，需登记语义映射并做验收，模型才能看到该领域的定义。"
+        "在左侧“模型选择”中选择服务模式：自动（本地优先）、本地 Ollama、DeepSeek API 或离线模式。"
+        "切换后，后续查询和起草会使用新的服务。"
     )
+    st.caption(f"当前状态：{llm.detail}")
 
-    st.markdown("### 配置位置（密钥不在界面显示）")
-    st.code(
-        "# .env（示例占位，不显示真实密钥）\n"
-        "OLLAMA_BASE_URL=http://127.0.0.1:11434\n"
-        "OLLAMA_MODEL=qwen2.5-coder:3b\n"
-        "DEEPSEEK_API_KEY=<已在本机配置，不在界面显示>\n"
-        "DEEPSEEK_BASE_URL=https://api.deepseek.com\n"
-        "DEEPSEEK_MODEL=deepseek-chat",
-        language="bash",
-    )
-    st.caption("本地 .env 权限为 600 并已加入 .gitignore；不要在聊天、截图、文档或代码中暴露密钥。修改 .env 后需重启 Streamlit。")
-
-    st.markdown("### 内网部署：除了 Ollama 还需要做什么？")
+    st.markdown("### 服务说明")
     st.markdown(
-        "| 阶段 | 需要完成的内容 |\n"
-        "|---|---|\n"
-        "| 运行环境 | 内网 Linux 服务器/虚拟机；Python 3.11；离线依赖包或内部镜像；可用 CPU/GPU 资源；将 macOS 的 Ollama 二进制替换为 Linux 版本，Python 可用 PYTHON_BIN 指定 |\n"
-        "| 模型运行时 | 安装内网 Ollama（或 vLLM）；拷贝/内网拉取 GGUF 模型到指定 `OLLAMA_MODELS`；注册 systemd 服务；限制监听地址、端口和资源；保留模型版本与回滚 |\n"
-        "| 数据接入 | 经审批的内部数据通过只读抽取/文件/接口进入；数据分类分级、脱敏、最小化；同步构建 DuckDB/视图；登记数据目录、血缘和质量结果 |\n"
-        "| 应用部署 | 复制代码与数据产物；Nginx 反向代理、HTTPS、企业 SSO；绑定内网地址；配置健康检查、日志、进程守护、备份与升级 |\n"
-        "| 权限与审计 | 角色/最小权限；只读账号；请求、查询、导出和模型调用日志；导出审批；对敏感数据设置行/列权限 |\n"
-        "| 模型与数据边界 | 严禁内网敏感数据调用公网 API；如必须用 DeepSeek 等 API，仅限已批准的公开/脱敏场景；离线兜底必须可用 |\n"
-        "| 评测与合规 | 建内部评测集与红队用例（越权、提示注入、幻觉、拒答）；模型/提示词版本管理；人工复核与责任留痕；完成保密、网信和业务部门审批 |\n"
-        "| 运维 | 定时刷新、质量监控、容量与延迟监控、模型/规则变更回归、备份恢复和应急回滚 |"
+        "- 模型服务用于理解问题、生成查询计划、起草文稿和整理核查提示；**不会直接修改数据库**。\n"
+        "- 数据查询通过只读连接执行；模型不读取整表数据，查询结果不会回传给模型。\n"
+        "- 系统会自动保留可用的离线能力；模型服务暂时不可用时，可切换到“离线模式”继续使用基础功能。"
     )
-    st.markdown(
-        "<div class='note-box'><b>结论：</b>Ollama 解决的是“模型在哪里跑”；内网交付还要解决<b>模型版本、离线依赖、数据接入与脱敏、应用部署、权限审计、评测合规和运维</b>。"
-        "建议先在内网以影子模式只提供检索/模板/规则能力，再逐步开放语义问数和文书辅助。</div>",
-        unsafe_allow_html=True,
-    )
+    st.caption("模型服务与接口的配置由系统管理员在项目 .env 文件中维护；密钥不在界面显示。部署与接口说明见项目 documents/技术方案与架构设计.md。")
 
 # ----------------------------------------------------------------------------
-# 使用指南
+# 使用帮助
 # ----------------------------------------------------------------------------
-elif nav == "使用指南":
+elif nav == "使用帮助":
     page_head(
         "帮助中心",
-        "使用指南",
-        "快速了解系统入口、模型模式、操作流程、数据边界，以及可下载的完整使用说明书。",
+        "使用帮助",
+        "快速了解常用操作，查看常见问题，并下载用户使用手册。",
     )
     st.markdown(
-        "#### 三步开始\n"
-        "1. 确认左侧“模型服务”为自动（本地优先）、本地 Ollama 或 DeepSeek API；网络/模型不可用时切“离线规则”。\n"
-        "2. 从左侧进入“法规检索 / 语义问数 / 文书辅助 / 线索筛查”进行业务操作；演示前先看系统中的边界提示。\n"
-        "3. 在“数据资产”查看数据目录与模拟接入；在“模型与接口”查看本地/API 状态和内网部署清单。"
+        "#### 快速上手\n"
+        "1. 在左侧“模型选择”选择服务模式：自动（本地优先）、本地 Ollama、DeepSeek API 或离线模式。\n"
+        "2. 从功能导航进入“法规检索 / 数据问答 / 文书起草 / 线索核查”完成业务操作。\n"
+        "3. 在“数据资产”查看数据目录、接入新表；在“内容管理”维护法规内容。\n"
+        "4. 遇到操作问题，可查阅下方常见问题或下载《用户使用手册》。"
     )
-    st.markdown("#### 使用说明书")
-    st.caption("完整版包含架构、页面操作、模型配置、P2 评测、数据接入、故障排查、安全清单，推荐演示前先下载。")
+    st.markdown("#### 用户使用手册")
+    st.caption("《用户使用手册》介绍各功能的操作步骤、填写说明与常见问题。")
     for label, filename, mime in [
-        ("下载使用说明书（Word 可编辑版）", "系统使用指南.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-        ("下载使用说明书（PDF）", "系统使用指南.pdf", "application/pdf"),
+        ("下载用户使用手册（Word）", "用户使用手册.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("下载用户使用手册（PDF）", "用户使用手册.pdf", "application/pdf"),
     ]:
-        pth = ROOT / "docs" / filename
+        pth = ROOT / "documents" / filename
         if pth.exists():
             st.download_button(
                 label,
                 data=pth.read_bytes(),
                 file_name=filename,
                 mime=mime,
-                key=f"guide_dl_{filename}",
+                key=f"manual_dl_{filename}",
             )
         else:
-            st.caption(f"未找到 {filename}；请运行 scripts/build_user_guide.py 后刷新。")
+            st.caption(f"未找到 {filename}；请运行 scripts/build_user_manual.py 后刷新。")
     st.markdown(
         "#### 常见问题\n"
-        "- **模型不可用**：切“离线规则”；检查 `.run/ollama.log` 与侧边栏模型状态。\n"
-        "- **语义问数提示只支持聚合**：明细/记录类问题自动走示例库；可在“语义问数”切换“校验示例库”。\n"
-        "- **新表接入**：到“数据资产 → 新表接入模拟”执行；生产环境需先审批、脱敏、建只读表并登记语义映射。\n"
-        "- **部署到内网**：到“模型与接口”查看步骤；Ollama 之外还需数据、应用、权限、审计和合规工作。"
+        "- **模型暂时不可用**：在左侧“模型选择”切换至“离线模式”；基础检索、预置查询和标准模板仍可使用。\n"
+        "- **数据问答查不到结果**：可先尝试“常用问题”，或换一种更具体的问法；法规条文请使用“法规检索”。\n"
+        "- **最近新增/修改的法规条文**：请确认已在“内容管理”中发布新增或修改记录，再在“数据问答”中查询。\n"
+        "- **如何新增数据表**：进入“数据资产”，在“新增数据表”区域完成质检、接入与查询验证。\n"
+        "- **如何新增/修改法条**：进入“内容管理”，选择“新增法规 / 新增法条 / 修改法条”。"
     )
+    st.caption("管理员可查阅项目 documents/技术方案与架构设计.md，了解系统架构、模型与数据接口及部署要求。")
 
 # ----------------------------------------------------------------------------
-# 系统说明
+# 系统信息
 # ----------------------------------------------------------------------------
-elif nav == "系统说明":
+elif nav == "系统信息":
     page_head(
         "系统信息",
-        "系统说明与部署",
-        "本演示系统的技术选型、数据来源、运行方式、展示清单与合规边界。",
+        "系统信息",
+        "查看系统版本、数据范围与运行状态。",
     )
-    st.markdown("### 架构与数据流")
+    catalog = load_catalog()
+    dataset_count = len(catalog.get("datasets", []))
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.markdown(kpi("系统版本", SYSTEM_VERSION, "纪检监察数据智能辅助管理台"), unsafe_allow_html=True)
+    with c2:
+        st.markdown(kpi("法规条文", f"{counts['regulations']}", f"{counts['docs']} 部公开法规"), unsafe_allow_html=True)
+    with c3:
+        st.markdown(kpi("数据资产", f"{dataset_count}", "已登记数据资产"), unsafe_allow_html=True)
+    with c4:
+        st.markdown(kpi("模型服务", provider_label(llm), llm.model), unsafe_allow_html=True)
+
+    st.markdown("### 数据范围")
     st.markdown(
-        """
-<div class="flow">
-  <span class="node"><b>公开数据</b><br/>7 部法规<br/>369 条采购公告</span><span class="arrow">→</span>
-  <span class="node"><b>合成数据</b><br/>虚构人员/补贴/账号<br/>注入三类异常</span><span class="arrow">→</span>
-  <span class="node"><b>本地数据层</b><br/>JSONL 法规条目<br/>DuckDB 分析库</span><span class="arrow">→</span>
-  <span class="node"><b>数据资产</b><br/>目录 / 质量 / 接入<br/>DuckDB / JSONL</span><span class="arrow">→</span>
-  <span class="node"><b>能力层</b><br/>法规检索 / 语义问数<br/>文书辅助 / 规则筛查</span><span class="arrow">→</span>
-  <span class="node"><b>展示层</b><br/>管理台单页<br/>工作台 + 4 个业务模块</span>
-</div>
-""",
-        unsafe_allow_html=True,
+        "- 公开法规：7 部、827 条；公开采购项目公告：369 条；"
+        "补贴发放记录：664 条（320 名人员）；公务用车使用记录：180 条。\n"
+        "- 当前工作区数据由公开数据与系统预置数据组成，不含真实案件信息。"
+        "正式使用时，请由管理员完成数据审批、脱敏和权限配置后接入。\n"
+        f"- 目录更新时间：{catalog.get('updated_at') or '—'}。"
     )
-    st.markdown("### 技术选型")
+    st.markdown("### 使用边界")
     st.markdown(
-        """
-| 层 | 选型 | 原因 |
-|---|---|---|
-| 界面 | Streamlit | 单页多模块：工作台、法规检索、语义问数、文书辅助、线索筛查、数据资产、模型与接口 |
-| 分析库 | DuckDB | 本地单文件、列式聚合快，适合 SQL 演示；只读连接 |
-| 索引 | JSONL + BM25（jieba） | 无外部向量库依赖，逐条可引用，离线可用 |
-| P2 语义层 | YAML + QueryPlan JSON + 程序编译 SQL | 模型不直接写 SQL；指标/维度/筛选受控；40 题结果级评测门槛通过 |
-| P3 结构化 | 分字段 JSON + fact_id/cite_id 校验 | 仅生成叙述文本，事实与引用由程序绑定；失败回退模板 |
-| 数据接入 | CSV → 质检 → DuckDB → 数据目录 → 语义扩展 | 新表接入有可重复模拟；正式接入需审批、脱敏、权限与审计 |
-| 大模型 | Ollama 本地优先（默认 Qwen2.5-Coder-3B）/ DeepSeek API 可选 / 离线兜底 | 数据不出本机优先；演示数据可用 API；断网仍可演示 |
-| 规则 | DuckDB SQL + pandas | 透明、可复核、每条命中可回到 payment_id |
-| 导出 | Markdown / python-docx | 文书草稿可复制、可下载 Word |
-"""
+        "- 系统输出用于法规检索、统计查询、文书草稿与线索辅助，**不替代人工调查、审核与定性量纪**。\n"
+        "- 正式文书、定性量纪与处分决定须由有权机关和人员依规依纪依法作出。\n"
+        "- 法规内容请以官方最新文本为准。"
     )
-    raw_path = ROOT / "data" / "eval" / "p2_semantic_summary_qwen2.5-coder-3b_raw.json"
-    final_path = ROOT / "data" / "eval" / "p2_semantic_summary_qwen2.5-coder-3b.json"
-    if raw_path.exists() and final_path.exists():
-        raw = json.loads(raw_path.read_text(encoding="utf-8"))
-        final = json.loads(final_path.read_text(encoding="utf-8"))
-        st.markdown("### P2 语义层验证（40 题内部评测）")
-        m1, m2, m3 = st.columns(3)
-        m1.metric("3B 原始 QueryPlan 全等率", f"{raw['passed']}/{raw['total']}", f"{raw['exact_rate'] * 100:.1f}%")
-        m2.metric("加入程序规范化后", f"{final['passed']}/{final['total']}", f"{final['exact_rate'] * 100:.1f}%")
-        m3.metric("门槛", "≥80%", "原始即通过")
-        st.caption(
-            "评测集为自建 40 题聚合问数（20 题补贴 + 20 题采购），结果按“结果集全等”比较；"
-            "原始 QueryPlan 失败 3 题（冗余维度/擅自加 limit），程序在编译前做确定性规范化后全部通过。"
-            "这是内部演示集，不等于真实业务泛化能力。完整数据见 data/eval/。"
-        )
-    st.markdown("### 运行方式")
-    st.code(
-        "cd jiwei-demo\nsource .venv/bin/activate\n./run_demo.sh\n# 浏览器打开 http://127.0.0.1:8501",
-        language="bash",
-    )
-    st.markdown("### 数据与合规边界")
+    st.markdown("### 文档")
     st.markdown(
-        "- 当前仅使用**公开法规**、**公开采购公告**（MIT 许可的上游聚合数据）和**程序生成的合成数据**；没有任何真实案件、举报或个人信息。\n"
-        "- 法规快照来自官方/官方媒体页面，正式使用前应核对官方最新版本。\n"
-        "- P1 回答、P3 报告都需要人工核对原文、事实和证据；系统不作出定性量纪结论。\n"
-        "- P4 的规则只提供线索；R3 共用账号等属于弱信号，需要人工排除合理情形。\n"
-        "- 切换到真实业务前，必须完成数据分类分级、权限审批、内网部署、日志审计和保密评估；**不得把真实敏感数据上传公网模型**。"
+        "- 用户操作请参阅：`documents/用户使用手册.docx`（也可在“使用帮助”下载）。\n"
+        "- 技术方案与架构设计请参阅：`documents/技术方案与架构设计.md`。"
     )
-    st.markdown("### 当前状态")
-    idx_exists = (ROOT / "data" / "processed" / "regulations.jsonl").exists()
-    db_exists = (ROOT / "data" / "processed" / "jiwei_demo.duckdb").exists()
-    st.write(f"- 模型模式：`{provider_label(llm)}` / `{llm.model}`；{llm.detail}")
-    st.write(f"- 法规索引：{'已构建' if idx_exists else '未构建'}；DuckDB：{'已构建' if db_exists else '未构建'}")
-    st.write(f"- 数据资产：{len(load_catalog().get('datasets', []))} 项；公车模拟表：{'已接入' if vehicle_table_exists() else '未接入'}")
-    st.write("- 配套技能 `grill-me` 已安装到工作区与全局 `~/.dsh/skills`，用于四子代理对抗式方案比较。")
+    st.caption("如需数据接入、模型配置或部署支持，请联系系统管理员。")

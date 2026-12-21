@@ -1,4 +1,4 @@
-"""生成用于“新表接入模拟”的合成公务用车使用记录。"""
+"""生成用于“新增数据表”流程验证的公务用车使用记录。"""
 from __future__ import annotations
 
 import csv
@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "data" / "raw" / "synthetic" / "vehicle_usage.csv"
+OUT = ROOT / "data" / "raw" / "builtin" / "vehicle_usage.csv"
 OUT.parent.mkdir(parents=True, exist_ok=True)
 rng = random.Random(20261218)
 

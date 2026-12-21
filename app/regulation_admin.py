@@ -21,7 +21,7 @@ from .activity import log_activity
 from .catalog import load_catalog, save_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
-DB_PATH = ROOT / "data" / "processed" / "jiwei_demo.duckdb"
+DB_PATH = ROOT / "data" / "processed" / "jiwei.duckdb"
 REG_JSONL = ROOT / "data" / "processed" / "regulations.jsonl"
 REG_META = ROOT / "data" / "processed" / "regulations_meta.json"
 REG_FULLTEXT = ROOT / "data" / "processed" / "regulations_fulltext.txt"
@@ -294,7 +294,7 @@ def rebuild_regulation_index() -> dict[str, Any]:
         if d.get("id") == "regulations":
             d["records"] = len(records)
             d["updated_at"] = datetime.now().strftime("%Y-%m-%d")
-            d["quality"] = "DuckDB 内容主库逐条管理；保存自动重建 BM25；原文快照可追溯"
+            d["quality"] = "7 部法规逐条解析；支持在线维护与版本记录；原文来源可追溯"
             d["fields"] = ["doc_id", "title", "short_title", "source_url", "article_no", "article_index", "text"]
     save_catalog(catalog)
     ensure_regulation_dictionary()
@@ -436,7 +436,7 @@ def _check_reason(reason: str) -> str:
 
 
 def _check_operator(operator: str) -> str:
-    return _check_text(operator or "演示管理员", "操作人", min_len=1)
+    return _check_text(operator or "系统管理员", "操作人", min_len=1)
 
 
 def _check_article_no(article_no: str) -> str:
@@ -475,7 +475,7 @@ def _insert_log(con, record_type: str, doc_id: str | None, article_id: int | Non
 
 
 def add_document(doc_id: str, title: str, short_title: str, source_url: str, note: str,
-                 first_article_no: str, first_article_text: str, reason: str, operator: str = "演示管理员") -> dict[str, Any]:
+                 first_article_no: str, first_article_text: str, reason: str, operator: str = "系统管理员") -> dict[str, Any]:
     ensure_regulation_schema()
     doc_id = (doc_id or "").strip()
     title = _check_text(title, "法规全称", 2)
@@ -523,11 +523,11 @@ def add_document(doc_id: str, title: str, short_title: str, source_url: str, not
     finally:
         con.close()
     rebuild = rebuild_regulation_index()
-    log_activity("内容维护", "新增法规", "成功", f"{short_title}（{doc_id}）；{len([rebuild])} 项索引已重建")
+    log_activity("内容管理", "新增法规", "成功", f"{short_title}（{doc_id}）；{len([rebuild])} 项索引已重建")
     return {"doc_id": doc_id, "article_id": int(new_aid), "articles": rebuild["articles"]}
 
 
-def add_article(doc_id: str, article_no: str, text: str, reason: str, operator: str = "演示管理员") -> dict[str, Any]:
+def add_article(doc_id: str, article_no: str, text: str, reason: str, operator: str = "系统管理员") -> dict[str, Any]:
     ensure_regulation_schema()
     article_no = _check_article_no(article_no)
     text = _check_text(text, "法条正文", 4)
@@ -562,11 +562,11 @@ def add_article(doc_id: str, article_no: str, text: str, reason: str, operator: 
     finally:
         con.close()
     rebuild = rebuild_regulation_index()
-    log_activity("内容维护", "新增法条", "成功", f"《{short_title}》{article_no}；当前 {rebuild['articles']} 条")
+    log_activity("内容管理", "新增法条", "成功", f"《{short_title}》{article_no}；当前 {rebuild['articles']} 条")
     return {"doc_id": doc_id, "article_id": int(new_aid), "articles": rebuild["articles"]}
 
 
-def update_article(article_id: int, article_no: str, text: str, reason: str, operator: str = "演示管理员") -> dict[str, Any]:
+def update_article(article_id: int, article_no: str, text: str, reason: str, operator: str = "系统管理员") -> dict[str, Any]:
     ensure_regulation_schema()
     article_no = _check_article_no(article_no)
     text = _check_text(text, "法条正文", 4)
@@ -600,11 +600,11 @@ def update_article(article_id: int, article_no: str, text: str, reason: str, ope
     finally:
         con.close()
     rebuild = rebuild_regulation_index()
-    log_activity("内容维护", "修改法条", "成功", f"《{before['short_title']}》{article_no}；当前 {rebuild['articles']} 条")
+    log_activity("内容管理", "修改法条", "成功", f"《{before['short_title']}》{article_no}；当前 {rebuild['articles']} 条")
     return {"article_id": int(article_id), "articles": rebuild["articles"]}
 
 
-def set_article_status(article_id: int, new_status: str, reason: str, operator: str = "演示管理员") -> dict[str, Any]:
+def set_article_status(article_id: int, new_status: str, reason: str, operator: str = "系统管理员") -> dict[str, Any]:
     ensure_regulation_schema()
     if new_status not in ("active", "retired"):
         raise ValueError("状态只能是 active 或 retired")
@@ -633,11 +633,11 @@ def set_article_status(article_id: int, new_status: str, reason: str, operator: 
     finally:
         con.close()
     rebuild = rebuild_regulation_index()
-    log_activity("内容维护", action, "成功", f"《{before['short_title']}》{before['article_no']}；当前 {rebuild['articles']} 条")
+    log_activity("内容管理", action, "成功", f"《{before['short_title']}》{before['article_no']}；当前 {rebuild['articles']} 条")
     return {"article_id": int(article_id), "status": new_status, "articles": rebuild["articles"]}
 
 
-def rollback_change(change_id: int, operator: str = "演示管理员") -> dict[str, Any]:
+def rollback_change(change_id: int, operator: str = "系统管理员") -> dict[str, Any]:
     ensure_regulation_schema()
     operator = _check_operator(operator)
     now = _now()
@@ -683,5 +683,5 @@ def rollback_change(change_id: int, operator: str = "演示管理员") -> dict[s
     finally:
         con.close()
     rebuild = rebuild_regulation_index()
-    log_activity("内容维护", "回滚法条", "成功", f"回滚变更 #{int(change_id)}；当前 {rebuild['articles']} 条")
+    log_activity("内容管理", "回滚法条", "成功", f"回滚变更 #{int(change_id)}；当前 {rebuild['articles']} 条")
     return {"article_id": int(log_row["article_id"]), "articles": rebuild["articles"]}

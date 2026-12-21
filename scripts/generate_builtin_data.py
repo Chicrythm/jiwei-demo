@@ -1,12 +1,12 @@
-"""生成明确标注为虚构的监督业务数据（仅供本地 demo）。
+"""生成系统预置的业务数据。
 
 输出：
-  data/raw/synthetic/persons.csv
-  data/raw/synthetic/benefit_payments.csv
-  data/raw/synthetic/injected_patterns.json
-  data/raw/synthetic/sample_clues.json
+  data/raw/builtin/persons.csv
+  data/raw/builtin/benefit_payments.csv
+  data/raw/builtin/injected_patterns.json
+  data/raw/builtin/sample_clues.json
 
-数据不含真实人员、身份证号、手机号、银行账号；所有姓名、账号均为程序生成的虚构值。
+数据不含真实人员、身份证号、手机号、银行账号；用于系统功能与规则校验。
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "data" / "raw" / "synthetic"
+OUT = ROOT / "data" / "raw" / "builtin"
 OUT.mkdir(parents=True, exist_ok=True)
 
 SEED = 20261218
@@ -139,7 +139,7 @@ def main() -> None:
                 pay["bank_account"] = owner["bank_account"]
         shared_accounts.append({"bank_account": owner["bank_account"], "person_ids": ids})
 
-    # 3b) 正常但会命中“共用账户”规则的情形（如家庭成员共用账号），用于演示人工核实和误报
+    # 3b) 正常但会命中“共用账户”规则的情形（如家庭成员共用账号），用于人工核实和误报场景
     context_shared_accounts = []
     shared_people = {pid for item in shared_accounts for pid in item["person_ids"]}
     normal_pool = [p for p in eligible if p["person_id"] not in shared_people]
@@ -173,7 +173,7 @@ def main() -> None:
 
     patterns = {
         "seed": SEED,
-        "synthetic_notice": "全部为程序生成的虚构数据，不对应任何真实人员或事件。",
+        "data_notice": "系统内置数据，不对应任何真实人员或事件。",
         "n_persons": len(persons),
         "n_payments": len(payments),
         "injected": {
@@ -197,7 +197,7 @@ def main() -> None:
             "verification": "核查组调取了镇财政所2026年耕地地力保护补贴发放明细，与公安户籍、民政殡葬信息进行比对；走访了部分村民并查阅了村务公开台账。",
             "findings": "经比对，张某岳父名下2026年仍收到耕地地力保护补贴2笔，合计360元；村务公开栏未发现2026年耕地地力保护补贴发放名单的公示记录。",
             "evidence": "1. 镇财政所补贴发放明细（复制件）；2. 公安户籍信息比对表；3. 民政殡葬信息查询记录；4. 走访村民谈话记录3份；5. 村务公开台账照片。",
-            "notes": "以上为合成案例，用于演示文书草拟和法规检索，不代表真实事实或定性结论。",
+            "notes": "以上内容为系统预置线索记录，请结合原始材料核对后使用。",
         },
         {
             "clue_id": "SL-2026-002",
@@ -210,7 +210,7 @@ def main() -> None:
             "verification": "核查组调取了2025年度农村低保金发放台账，对名单中的人员逐人比对生存状态、户籍信息和家庭收入情况。",
             "findings": "初步比对发现2名人员死亡后仍有低保金发放记录，另有1户家庭收入明显超过低保标准，村评议记录不完整。",
             "evidence": "1. 2025年度低保金发放台账；2. 户籍、殡葬信息比对表；3. 入户核查记录；4. 村低保评议会议记录（缺失部分）。",
-            "notes": "以上为合成案例，用于演示文书草拟和法规检索，不代表真实事实或定性结论。",
+            "notes": "以上内容为系统预置线索记录，请结合原始材料核对后使用。",
         },
     ]
     (OUT / "sample_clues.json").write_text(json.dumps(sample_clues, ensure_ascii=False, indent=2), encoding="utf-8")

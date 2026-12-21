@@ -1,9 +1,9 @@
 version: 1
 domains:
   vehicle:
-    label: 公务用车（合成数据，模拟接入）
+    label: 公务用车
     table: vehicle_usage
-    description: 模拟接入的公车使用记录；record_id 唯一；is_weekend 为周末布尔标识。
+    description: 公务用车使用记录；record_id 唯一；is_weekend 为周末布尔标识。
     metrics:
       trip_count:
         label: 用车次数

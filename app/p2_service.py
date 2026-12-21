@@ -1,4 +1,4 @@
-"""P2 服务：语义层 QueryPlan（首选）→ 校验示例库 → 自由 SQL（实验）的统一入口。"""
+"""数据问答服务：指标口径查询（首选）→ 常用问题 → 高级 SQL（实验）的统一入口。"""
 from __future__ import annotations
 
 from typing import Any
@@ -30,7 +30,7 @@ def is_pure_regulation_question(question: str) -> bool:
     return any(h in q for h in LEGAL_TOPIC_HINTS) and not any(h in q for h in STRUCTURED_TOPIC_HINTS)
 
 def recommended_engine(llm: LLMClient) -> str:
-    """3B/API 模型默认走语义层；只有 0.5B 的极轻场景默认示例库。"""
+    """默认使用指标口径查询；轻量 0.5B 场景优先使用常用问题。"""
     model = (llm.model or "").lower()
     if llm.provider == "offline":
         return "curated"
@@ -68,25 +68,24 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
                 "df": df,
                 "method": "curated_example",
                 "source_note": _source_note(ex["sql"]),
-                "warning": "该问题属于明细/记录类查询，使用已校验示例 SQL（语义层只支持聚合问数）。",
+                "warning": "该问题属于明细查询，已使用预置查询。",
             })
             return result
         except Exception as exc:
             result["warning"] = f"示例 SQL 执行失败：{exc}。"
     if row_level and engine in ("auto", "semantic"):
         result["error"] = (
-            "语义层只支持聚合/分组问数；该问题需要明细或记录级查询，"
-            "当前示例库未收录。请改用“自由 SQL（实验）”或换一个聚合问法。"
+            "这个问题需要明细或记录级查询，当前常用问题中暂无匹配。"
+            "请换一种问法，或选择“高级 SQL（实验）”。"
         )
         return result
 
     # 领域守卫：法规内容不属于补贴/采购/公车语义领域，避免模型把问题强行映射成无关统计。
     if ex is None and engine != "free" and is_pure_regulation_question(question):
         result["error"] = (
-            "“语义问数”只对已登记的聚合领域生成 QueryPlan（惠民补贴、公开采购、公务用车）；"
-            "法规条文属于法规内容/明细查询，不能强行套用这些语义指标。请使用“法规检索”或“内容维护”。"
-            "已收录的受控问法：“最近新增的法规条文”“最近修改的法规条文”；"
-            "如需探索其他问法，请切换“自由 SQL（实验）”。"
+            "当前“数据问答”支持已配置的指标统计（补贴发放、政府采购、公务用车），法规条文不适合用这些指标统计。"
+            "法规全文请在“法规检索”中查询；“最近新增的法规条文”“最近修改的法规条文”可在“常用问题”中查看；"
+            "如需自由探索，请选择“高级 SQL（实验）”。"
         )
         return result
 
@@ -102,12 +101,12 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
                 "plan": sem.get("plan"),
                 "attempts": sem.get("attempts"),
                 "source_note": _source_note(sql),
-                "warning": "语义层模式：模型只生成 QueryPlan，SQL 由程序编译并校验；仍需人工核对口径与结果。",
+                "warning": "已按指标口径完成查询；请核对结果与数据来源。",
             })
             return result
-        semantic_error = sem.get("error") or "语义层未生成可执行计划。"
+        semantic_error = sem.get("error") or "未能按指标口径理解该问题。"
         if engine == "semantic":
-            result["error"] = f"语义层失败：{semantic_error}"
+            result["error"] = f"未能按指标口径完成查询：{semantic_error}"
             result["attempts"] = sem.get("attempts")
             return result
 
@@ -121,9 +120,9 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
                     "method": "curated_example",
                     "source_note": _source_note(ex["sql"]),
                     "warning": (
-                        f"语义层失败：{semantic_error}；已回退到已校验示例库。"
+                        f"未能按指标口径完成：{semantic_error}；已使用预置查询。"
                         if semantic_error
-                        else "使用已校验示例库 SQL（未调用大模型规划）。"
+                        else "已使用预置查询。"
                     ),
                 })
                 return result
@@ -140,18 +139,18 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
                 "method": method,
                 "source_note": free.get("source_note"),
                 "warning": (
-                    ("语义层失败：" + semantic_error + "；" if semantic_error else "")
-                    + (free.get("warning") or "自由 SQL 由模型生成，需人工核对。")
+                    ("未能按指标口径完成：" + semantic_error + "；" if semantic_error else "")
+                    + (free.get("warning") or "查询语句由模型生成，请核对结果与数据来源。")
                 ),
             })
             return result
         semantic_error = (semantic_error or "") + " " + (free.get("error") or "")
 
     if engine == "curated":
-        result["error"] = "示例库未收录该问题。"
+        result["error"] = "暂无匹配的常用问题。"
     else:
         result["error"] = (
-            ("语义层失败：" + semantic_error + "。" if semantic_error else "")
-            + "未能生成可执行查询。建议切换模型模式、使用示例问题或检查数据层。"
+            ("未能按指标口径完成：" + semantic_error + "。" if semantic_error else "")
+            + "未能完成查询，请尝试调整问题、使用常用问题，或联系管理员检查数据服务。"
         )
     return result

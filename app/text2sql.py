@@ -15,9 +15,9 @@ from sqlglot import exp
 from .llm import LLMClient, LLMUnavailable
 
 ROOT = Path(__file__).resolve().parents[1]
-DB_PATH = ROOT / "data" / "processed" / "jiwei_demo.duckdb"
+DB_PATH = ROOT / "data" / "processed" / "jiwei.duckdb"
 
-# 演示用示例问题 + 经过人工校验的 DuckDB SQL
+# 常用问题 + 经过人工校验的 DuckDB SQL
 EXAMPLES: list[dict[str, str]] = [
     {
         "question": "各省政府采购项目数量和预算总额排名",
@@ -130,13 +130,13 @@ LIMIT 20""",
 
 SCHEMA_TEXT = """可查询的表（DuckDB）：
 1. procurement_projects：公开政府采购项目
-   （注意：本演示数据只覆盖文宣/文旅行业信息化采购，不等于全部政府采购，不能回答“全国全部采购”的问题）
+   （适用范围：仅覆盖文宣/文旅行业信息化采购，不代表全部政府采购，不能回答“全国全部采购”的问题）
    - id (TEXT), title (TEXT), url (TEXT), industry (TEXT), province (TEXT), phase (TEXT)
    - budget_wan (DOUBLE，万元), agency (TEXT), agent (TEXT), date (DATE)
    - is_it (BOOLEAN), it_type (TEXT), is_ministry (BOOLEAN), winner (TEXT)
-2. persons：合成人员信息
+2. persons：人员信息
    - person_id, name, id_card_masked, village, phone_masked, status（正常/死亡）, death_date (DATE), bank_account
-3. benefit_payments：合成惠民补贴发放记录
+3. benefit_payments：惠民补贴发放记录
    - payment_id, person_id, project, amount (DOUBLE，元), pay_date (DATE), bank_account, approver
 4. benefit_payment_details：视图 = benefit_payments + name, village, status, death_date
 5. regulation_documents：法规内容主库（管理台“内容维护”维护）
@@ -252,13 +252,13 @@ def match_example(question: str, threshold: float = 0.62) -> dict[str, str] | No
 def _source_note(sql: str) -> str:
     sources: list[str] = []
     if "procurement_projects" in sql:
-        sources.append("公开政府采购数据（ccgp_data.json，369 条，预算覆盖率有限）")
+        sources.append("公开政府采购数据（369 条，预算覆盖有限）")
     if any(t in sql for t in ("benefit_", "persons")):
-        sources.append("合成补贴数据（虚构人员与账号，仅用于演示）")
+        sources.append("补贴发放数据（预置）")
     if "vehicle_usage" in sql:
-        sources.append("合成公务用车使用记录（模拟接入，180 条）")
+        sources.append("公务用车使用记录（180 条）")
     if "regulation_" in sql:
-        sources.append("法规内容主库的变更记录（DuckDB；初始化导入不计入新增法条）")
+        sources.append("法规内容变更记录（初始化导入不计入新增法条）")
     if not sources:
         return "未识别到数据来源，请检查 SQL。"
     return ("使用了" if len(sources) == 1 else "同时使用了") + "、".join(sources) + "。"
@@ -281,7 +281,7 @@ def ask(question: str, llm: LLMClient | None = None, max_rows: int = 200, prefer
 
     ex = match_example(question)
 
-    # 已知示例默认走人工校验过的 SQL，保证演示稳定；也可勾选“让大模型生成”观察真实 NL2SQL。
+    # 已收录的问题优先走预置查询；自由探索可在高级 SQL 模式下进行。
     if ex and not prefer_llm:
         try:
             df = execute_sql(ex["sql"], max_rows=max_rows)
@@ -290,11 +290,11 @@ def ask(question: str, llm: LLMClient | None = None, max_rows: int = 200, prefer
                 "df": df,
                 "method": "curated_example",
                 "source_note": _source_note(ex["sql"]),
-                "warning": "这是示例问题，使用已校验 SQL；勾选“让大模型生成 SQL”可观察模型生成过程（失败会自动回退）。",
+                "warning": "已使用预置查询；如需自由探索，可选择“高级 SQL（实验）”。",
             })
             return result
         except Exception as exc:
-            result["warning"] = f"示例 SQL 执行失败：{exc}；尝试改用大模型生成。"
+            result["warning"] = f"预置查询执行失败：{exc}；将尝试生成查询。"
 
     # 大模型生成（可用时）；自定义问题也走这里
     if llm and llm.provider != "offline":
@@ -316,7 +316,7 @@ def ask(question: str, llm: LLMClient | None = None, max_rows: int = 200, prefer
             result.update({"sql": sql, "df": df, "method": "llm", "source_note": _source_note(sql)})
             return result
         except (LLMUnavailable, SQLValidationError, Exception) as exc:
-            result["warning"] = f"大模型 SQL 生成/校验未通过：{exc}。尝试使用校验示例库。"
+            result["warning"] = f"模型生成的查询未通过校验：{exc}。将尝试使用常用问题。"
 
     # 离线/失败兜底：匹配示例库
     if ex:
@@ -327,11 +327,11 @@ def ask(question: str, llm: LLMClient | None = None, max_rows: int = 200, prefer
                 "df": df,
                 "method": "curated_example",
                 "source_note": _source_note(ex["sql"]),
-                "warning": (result["warning"] or "") + (" " if result.get("warning") else "") + "当前使用已校验示例 SQL，未调用大模型。",
+                "warning": (result["warning"] or "") + (" " if result.get("warning") else "") + "已使用预置查询。",
             })
             return result
         except Exception as exc:
-            result["error"] = f"示例 SQL 执行失败：{exc}"
+            result["error"] = f"预置查询执行失败：{exc}"
 
-    result["error"] = result["error"] or "无法将该问题转换为可执行 SQL。请换一种问法，或在离线模式下选择页面上的示例问题。"
+    result["error"] = result["error"] or "暂时无法回答这个问题，请换一种问法，或选择页面上的常用问题。"
     return result

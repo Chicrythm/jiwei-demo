@@ -50,7 +50,7 @@ def _ollama_model_present(models: list[str], wanted: str) -> bool:
 def resolve_provider(requested: Provider = "auto") -> tuple[str, str, bool, str]:
     """Return (resolved_provider, model, available, detail)."""
     if requested == "offline":
-        return "offline", "规则/模板", True, "不调用大模型，仅使用本地检索、SQL 规则与模板。"
+        return "offline", "规则/模板", True, "不调用大模型，使用本地检索、指标查询与标准模板。"
 
     models = _ollama_models()
     ollama_ready = _ollama_model_present(models, OLLAMA_MODEL)
@@ -66,11 +66,11 @@ def resolve_provider(requested: Provider = "auto") -> tuple[str, str, bool, str]
 
     if requested in ("auto", "deepseek"):
         if DEEPSEEK_API_KEY:
-            return "deepseek", DEEPSEEK_MODEL, True, f"已配置 DeepSeek API（{DEEPSEEK_MODEL}），仅用于公开/合成数据演示。"
+            return "deepseek", DEEPSEEK_MODEL, True, f"已配置 DeepSeek API（{DEEPSEEK_MODEL}）。"
         if requested == "deepseek":
             return "offline", DEEPSEEK_MODEL, False, "未配置 DEEPSEEK_API_KEY。请设置环境变量或改用本地 Ollama。"
 
-    return "offline", "规则/模板", True, "未检测到可用的本地模型或 API Key，使用离线兜底模式；P1–P4 仍可演示检索、SQL、模板与规则。"
+    return "offline", "规则/模板", True, "未检测到可用的本地模型或 API Key，已使用离线模式；法规检索、数据问答、文书起草与线索核查仍可使用。"
 
 
 class LLMClient:

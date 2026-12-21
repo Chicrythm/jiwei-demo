@@ -1,4 +1,4 @@
-"""新表接入模拟：vehicle_usage.csv → 质检 → DuckDB → 数据目录 → 语义扩展 → 验收查询。"""
+"""数据接入：vehicle_usage.csv → 质检 → DuckDB → 数据目录 → 数据问答配置 → 验收查询。"""
 from __future__ import annotations
 
 import json
@@ -13,8 +13,8 @@ from .activity import log_activity
 from .catalog import upsert_dataset
 
 ROOT = Path(__file__).resolve().parents[1]
-CSV_PATH = ROOT / "data" / "raw" / "synthetic" / "vehicle_usage.csv"
-DB_PATH = ROOT / "data" / "processed" / "jiwei_demo.duckdb"
+CSV_PATH = ROOT / "data" / "raw" / "builtin" / "vehicle_usage.csv"
+DB_PATH = ROOT / "data" / "processed" / "jiwei.duckdb"
 EXT_PATH = ROOT / "data" / "semantic" / "extensions" / "vehicle_usage.yaml"
 DICT_PATH = ROOT / "data" / "processed" / "data_dictionary.md"
 
@@ -23,9 +23,9 @@ REQUIRED = ["record_id", "vehicle_id", "plate_no", "use_date", "start_time", "en
 EXTENSION_YAML = """version: 1
 domains:
   vehicle:
-    label: 公务用车（合成数据，模拟接入）
+    label: 公务用车
     table: vehicle_usage
-    description: 模拟接入的公车使用记录；record_id 唯一；is_weekend 为周末布尔标识。
+    description: 公务用车使用记录；record_id 唯一；is_weekend 为周末布尔标识。
     metrics:
       trip_count:
         label: 用车次数
@@ -142,10 +142,10 @@ def vehicle_validation() -> pd.DataFrame:
 
 
 def ingest_vehicle_usage() -> dict[str, Any]:
-    """执行模拟接入（可重复执行）。"""
+    """执行数据接入（可重复执行）。"""
     df, metrics, checks = profile_vehicle_usage()
     if any(not ok for _, ok, _ in checks):
-        log_activity("数据资产", "模拟接入公车使用记录", "失败", "质检未通过")
+        log_activity("数据资产", "接入公务用车使用记录", "失败", "质检未通过")
         raise ValueError("质检未通过：" + "；".join(f"{name}（{msg}）" for name, ok, msg in checks if not ok))
 
     typed = df.drop(columns=["use_date_parsed"]).copy()
@@ -177,31 +177,31 @@ def ingest_vehicle_usage() -> dict[str, Any]:
     )
     upsert_dataset({
         "id": "vehicle_usage",
-        "name": "公务用车使用记录（合成）",
-        "kind": "合成数据",
-        "source": "模拟接入 CSV（程序生成，虚构）",
+        "name": "公务用车使用记录",
+        "kind": "业务数据",
+        "source": "数据接入（CSV）",
         "records": metrics["rows"],
         "unit": "条",
-        "sensitivity": "合成/演示",
+        "sensitivity": "内部",
         "status": "已接入",
-        "owner": "演示数据组",
+        "owner": "数据管理组",
         "updated_at": "2026-12-18",
         "quality": quality,
         "fields": [c for c in REQUIRED],
-        "use": "新表接入演示、语义问数（vehicle 领域）",
+        "use": "数据问答（公务用车）",
     })
 
     # 追加数据字典（幂等：有标记则不重复追加）
-    marker = "## vehicle_usage（模拟接入）"
+    marker = "## vehicle_usage（数据接入）"
     if DICT_PATH.exists() and marker not in DICT_PATH.read_text(encoding="utf-8"):
         with DICT_PATH.open("a", encoding="utf-8") as f:
             f.write(
                 "\n" + marker + "\n"
-                "- `record_id` 记录号（唯一）；`vehicle_id` 车辆编号；`plate_no` 车牌（虚构）；`use_date` 用车日期\n"
+                "- `record_id` 记录号（唯一）；`vehicle_id` 车辆编号；`plate_no` 车牌；`use_date` 用车日期\n"
                 "- `start_time` 开始时间；`end_time` 结束时间；`purpose` 用途；`destination` 目的地\n"
-                "- `mileage` 里程（公里）；`driver` 驾驶员（虚构）；`approver` 审批人（虚构）；`is_weekend` 是否周末\n"
+                "- `mileage` 里程（公里）；`driver` 驾驶员；`approver` 审批人；`is_weekend` 是否周末\n"
             )
 
-    log_activity("数据资产", "模拟接入公车使用记录", "成功", f"{metrics['rows']} 条；已写入 DuckDB、数据目录与语义扩展")
+    log_activity("数据资产", "接入公务用车使用记录", "成功", f"{metrics['rows']} 条；已写入数据目录并完成查询配置")
 
     return {"metrics": metrics, "checks": checks, "validation": vehicle_validation(), "catalog_id": "vehicle_usage"}

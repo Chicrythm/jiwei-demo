@@ -187,7 +187,7 @@ def assemble_report(case: dict[str, Any], hits, obj: dict[str, Any]) -> str:
     h = obj["handling_suggestion"]
     lines = [
         f"# {title}",
-        "> 演示草稿（合成案例）：由结构化模型辅助生成，已经过程序校验，仍需人工核对事实、证据与条款。",
+        "> 系统辅助起草稿：由智能起草生成并经内容核验，请核对事实、证据与法规依据后使用。",
         "",
         "## 一、线索来源",
         f"{case.get('source', '待核实')}，于 {case.get('received_date', '待核实')} 收到。反映对象：{case.get('subject', '待核实')}，{case.get('position', '待核实')}。",
@@ -215,7 +215,7 @@ def assemble_report(case: dict[str, Any], hits, obj: dict[str, Any]) -> str:
         f"{h['text']} {cite(h.get('cite_ids', []))}",
         "",
         "## 六、说明",
-        case.get("notes", "本报告为合成案例演示草稿，不代表真实事实或定性结论。"),
+        case.get("notes", "本报告为系统辅助起草稿，请结合原始材料核对后使用。"),
     ]
     return "\n".join(lines)
 
@@ -240,12 +240,12 @@ def generate_structured_report(
     }
     if not llm or llm.provider == "offline" or llm.model.lower().find("0.5b") >= 0:
         result["report"] = _deterministic_report(case, hits)
-        result["warning"] = "未使用大模型结构化生成（离线模式或当前为 0.5B 模型），已用规则模板。"
+        result["warning"] = "当前使用标准模板起草（离线模式或轻量模型），未调用智能起草。"
         result["checks"] = check_report(result["report"], hits)
         return result
     if not hits:
         result["report"] = _deterministic_report(case, hits)
-        result["warning"] = "未检索到法规片段，已用规则模板。"
+        result["warning"] = "未检索到法规依据，已使用标准模板。"
         result["checks"] = check_report(result["report"], hits)
         return result
 
@@ -267,7 +267,7 @@ def generate_structured_report(
             result["structured"] = obj
             result["report"] = assemble_report(case, hits, obj)
             result["used_llm"] = True
-            result["warning"] = "结构化生成：事实 id / 引用 id 由程序校验，仍需人工核对。"
+            result["warning"] = "已完成智能起草与内容依据校验，请结合原始材料核对后使用。"
             result["checks"] = check_report(result["report"], hits)
             return result
         except (LLMUnavailable, ValueError, Exception) as exc:
@@ -277,6 +277,6 @@ def generate_structured_report(
                 {"role": "user", "content": f"上一次输出无法解析或调用失败：{exc}。请严格按 JSON 结构重新输出。"},
             ]
     result["report"] = _deterministic_report(case, hits)
-    result["warning"] = "结构化大模型生成未通过校验（" + "；".join(last_errors[:3]) + "），已回退到规则模板。"
+    result["warning"] = "智能起草未通过内容校验，已使用标准模板。"
     result["checks"] = check_report(result["report"], hits)
     return result

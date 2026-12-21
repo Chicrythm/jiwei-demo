@@ -1,69 +1,82 @@
-# jiwei-demo 数据说明
+# 数据说明
 
-> 仅用于本地演示与学习。所有数据来源都记录在下方；真实办案前必须以官方最新文本、经审批的业务数据和内部规范为准。
+本目录包含系统运行所需的原始数据、处理产物、数据资产目录、指标口径与评测集。当前工作区由**公开数据**与**系统预置数据**组成，不含真实案件、举报或个人信息。正式上线时应由管理员按审批流程接入经分类分级、脱敏和授权的业务数据。
 
-## 1. 党纪法规与制度（公开）
+## 1. 目录结构
 
-原始 HTML 保存在 `data/raw/regulations/`。来源：
+| 路径 | 内容 |
+|---|---|
+| `data/raw/regulations/` | 7 部公开法规网页快照 |
+| `data/raw/procurement/ccgp_data.json` | 公开政府采购公告（369 条） |
+| `data/raw/builtin/` | 系统预置业务数据：人员、补贴发放、公务用车、线索记录与规则场景文件 |
+| `data/processed/regulations.jsonl` | 827 条法规条目，供检索使用 |
+| `data/processed/regulations_meta.json` | 法规元数据与快照信息 |
+| `data/processed/regulations_fulltext.txt` | 法规全文快照 |
+| `data/processed/jiwei.duckdb` | DuckDB 分析库（业务表、法规内容表、视图） |
+| `data/processed/data_dictionary.md` | 业务表和数据接入表字段说明 |
+| `data/processed/activity_log.jsonl` | 工作台“最近操作”简版日志（不是正式审计） |
+| `data/catalog/datasets.json` | 数据资产目录（名称、类型、来源、记录数、级别、质量、字段、用途） |
+| `data/semantic/p2_semantic.yaml` | 补贴、采购两个基础领域的指标/维度/筛选口径 |
+| `data/semantic/extensions/vehicle_usage.yaml` | 数据接入后生成的公务用车领域口径 |
+| `data/eval/` | 40 题数据问答内部评测集与评测结果 |
 
-| 文件 | 文本 | 来源 URL |
+
+## 2. 数据来源与当前规模
+
+| 数据集 | 规模 | 来源与说明 |
 |---|---|---|
-| `01_中国共产党纪律处分条例_2023.html` | 中国共产党纪律处分条例（2023年修订） | https://www.gov.cn/zhengce/202312/content_6922758.htm |
-| `02_中华人民共和国监察法.html` | 中华人民共和国监察法 | http://www.npc.gov.cn/c2/c30834/202502/t20250205_442676.html |
-| `03_中华人民共和国监察法实施条例.html` | 中华人民共和国监察法实施条例（国家监察委员会公告第2号转载） | https://xianyang.qinfeng.gov.cn/info/1072/69012.htm |
-| `04_中国共产党纪律检查机关监督执纪工作规则.html` | 中国共产党纪律检查机关监督执纪工作规则 | https://www.nmgjjjc.gov.cn/single/2023/05/12/23051215110429732732-18050211181392910050.html |
-| `05_纪检监察机关处理检举控告工作规则.html` | 纪检监察机关处理检举控告工作规则 | http://zhejiang.12388.gov.cn/pzjg/szjgjgw/m/law-d10.html |
-| `06_中华人民共和国公职人员政务处分法.html` | 中华人民共和国公职人员政务处分法 | https://www.spp.gov.cn/spp/fl/202006/t20200620_466985.shtml |
-| `07_中国共产党纪律检查委员会工作条例.html` | 中国共产党纪律检查委员会工作条例 | https://www.gov.cn/zhengce/2022-01/04/content_5666380.htm |
+| 公开法规 | 7 部 / 827 条 | 中国政府网、中国人大网、最高人民检察院等公开页面快照；以官方最新文本为准 |
+| 公开采购 | 369 条 | 中国政府采购网公开公告聚合数据（文宣/文旅行业信息化采购）；上游 `total_count` 与 `projects` 数组条数有差异，本系统以 `projects` 的 369 条为准；预算约 78.6% 覆盖，中标单位约 19% 覆盖 |
+| 人员 | 320 人 | 系统预置数据；姓名、账号、证件号已脱敏 |
+| 补贴发放 | 664 笔 | 系统预置数据；覆盖死亡后领取、重复发放、共用账号等核查场景 |
+| 公务用车 | 180 条 / 12 字段 / 8 辆车 | 系统预置数据；日期范围 2026-09-01 至 2026-11-30，周末记录 45 条 |
+| 线索记录 | 2 条 | 用于文书起草功能验证；不含真实案件信息 |
 
-说明：
+## 3. 数据构建与刷新
 
-- 以上均为公开发布的党内法规/国家法律文本，从政府或官方媒体网站下载的原始网页快照；没有使用任何未公开材料。
-- 网页为转载/专题页面，可能与正式发布版本存在排版差异；解析后的文本需保留文件来源和抓取日期。
-- 抓取日期：2026-12-18。
+```bash
+.venv/bin/python scripts/generate_builtin_data.py       # 系统预置人员/补贴/线索数据
+.venv/bin/python scripts/generate_vehicle_usage.py  # 公务用车数据
+.venv/bin/python scripts/parse_regulations.py       # 法规 HTML → regulations.jsonl/meta
+.venv/bin/python scripts/build_db.py                # 构建 DuckDB 基础业务表与数据字典
+.venv/bin/python scripts/init_regulation_db.py      # 初始化/同步法规内容三表与检索索引
+```
 
-## 2. 政府采购公开数据（公开）
+- `build_db.py` 会重建采购、人员、补贴相关表以及 `data/processed/data_dictionary.md`；如需保留数据接入表和法规内容，应在重建后执行 `init_regulation_db.py`，并通过数据资产页重新接入公务用车数据（或在脚本中补全流程）。
+- 法规内容优先通过管理台“内容管理”维护；`init_regulation_db.py` 幂等同步已存在的法规内容与检索索引。
+- 数据资产目录与语义层扩展在数据接入时更新；评测数据在 `data/eval/`，重建指标或数据后应重新生成/复测。
 
-- 文件：`data/raw/procurement/ccgp_data.json`
-- 上游仓库：https://github.com/songweilovelj-cyber/culture-procurement-monitor
-- 上游许可：MIT（见 `data/raw/procurement/UPSTREAM_LICENSE.txt`）；数据内容来自中国政府采购网（www.ccgp.gov.cn）公开公告，版权归原作者。
-- 数据概况：369 条文宣/文旅行业信息化采购项目。上游 JSON 的 `total_count` 字段为 349，与 `projects` 数组 369 条不一致；本演示系统以 `projects` 数组的 369 条为准。上游 `data_range` 标为 2026-01-01 至 2026-06-26，但 `date` 字段实际跨 2025-08-18 至 2026-07-24，也存在口径差异；预算覆盖率约 78.6%，中标单位覆盖率约 19%。本数据集的项目均为信息化采购（`is_it` 全为 true），不代表全部政府采购；适合做统计问数、采购阶段分析，不适合作为“围标串标”定论依据。
-- 结构化字段：id、title、url、industry、province、phase、budget、agency、agent、date、isIT、itType、isMinistry、winner。
+## 4. DuckDB 主要表
 
-## 3. 合成业务数据（待生成）
+| 表/视图 | 用途 |
+|---|---|
+| `procurement_projects` | 公开采购项目 |
+| `persons` | 人员信息 |
+| `benefit_payments` | 补贴发放记录 |
+| `benefit_payment_details` | 发放记录 + 人员信息视图 |
+| `vehicle_usage` | 公务用车使用记录 |
+| `regulation_documents` | 法规元数据 |
+| `regulation_articles` | 法条主记录（软停用、版本递增） |
+| `regulation_change_log` | 法规变更记录（旧值/新值/原因/操作人/时间） |
+| `regulation_content_updates` | 法条级变更视图；用于“最近新增/修改的法规条文”查询 |
+| `data_dictionary` | 表/字段说明（MD 版本的辅助表） |
 
-纪委监督执纪涉及的银行流水、惠民惠农补贴、公车使用、举报件等微观数据通常不公开，且真实数据高度敏感。本演示系统使用明确标注为虚构的合成数据：
+完整字段以 `data/processed/data_dictionary.md` 和 DuckDB `information_schema.columns` 为准；法规三表与视图的说明由 `scripts/init_regulation_db.py` 自动追加。
 
-- 人员、身份证号、手机号、企业名称、银行账号等均为生成值，不对应真实主体；
-- 注入可解释的异常模式（重复领取、死亡后继续领取、同卡多人、异常时间/金额、供应商集中等），用于演示 P4 的规则筛查和 P1/P2/P3 的流程；
-- 所有页面显著标注“演示数据，非真实案件”。
+## 5. 指标口径与数据问答
 
-如后续获得经审批的非敏感真实样本，可按同样 schema 替换；在此之前不要将任何真实举报、案件、个人信息写入本项目。
+- 基础领域：`benefit`（补贴）、`procurement`（采购）；数据接入后新增 `vehicle`（公务用车）。
+- 模型只选择已登记的 `metrics` / `dimensions` / `filters`，程序校验并编译 SQL；不直接接受整库 schema 自由生成。
+- 常用问题与来源标注在 `app/text2sql.py`；“最近新增/修改的法规条文”以 `regulation_content_updates` 为口径，只统计“内容管理”产生的法条级变更，初始化导入的 827 条不计入新增。
+- 更详细的技术设计与安全边界见 `documents/技术方案与架构设计.md`。
 
-### 3.1 新表接入模拟数据（合成）
+## 6. 评测
 
-- 文件：`data/raw/synthetic/vehicle_usage.csv`，由 `scripts/generate_vehicle_usage.py` 生成（随机种子固定）。
-- 180 条合成公务用车使用记录、12 个字段、8 辆虚构车辆（车牌如“示A·70001”）、2026-09-01 至 2026-11-30、周末记录 45 条。
-- 字段：`record_id`、`vehicle_id`、`plate_no`、`use_date`、`start_time`、`end_time`、`purpose`、`destination`、`mileage`、`driver`、`approver`、`is_weekend`。
-- 用途：在“数据资产 → 新表接入模拟”中实际执行质检、落库 DuckDB 的 `vehicle_usage` 表、更新数据目录、生成 `data/semantic/extensions/vehicle_usage.yaml` 语义扩展，并做验收查询。
-- 该表是**模拟接入**示例，不代表真实公车数据；接入后数据资产目录为 5 项。
+`data/eval/p2_semantic_eval.jsonl` 为 40 题数据问答内部评测集（20 题补贴 + 20 题采购），结果按结果集全等比较。3B 原始 QueryPlan 37/40（92.5%），程序规范化后 40/40。评测结果文件保留原始与规范化两套结果；该评测为项目内部评测，不代表真实业务场景的泛化能力。
 
-## 4. 使用边界
+## 7. 数据维护建议
 
-- P1 法规检索问答只能作为“检索/草拟辅助”，引用必须能回到原文条款；不得替代审核与定性量纪。
-- P2 智能问数只连接只读 DuckDB 演示库；生成的 SQL 必须展示并校验，不能自动对生产库执行。
-- P3 文书生成仅输出草稿模板，必须人工修改、核对事实和条款。
-- P4 异常筛查只提供线索提示，不直接认定违纪违法；每条命中保留原始行号/证据字段。
-
-## 5. 语义层与评测数据（方案 B 新增）
-
-- `data/semantic/p2_semantic.yaml`：P2 语义层定义（benefit / procurement 两个 domain 的指标、维度、筛选字段）。
-- `data/semantic/extensions/vehicle_usage.yaml`：模拟接入后生成的 vehicle 领域扩展（trip_count、mileage_total_km 等）。
-- `data/catalog/datasets.json`：数据资产目录（来源、记录数、敏感等级、质量、字段、用途）。
-- `data/processed/activity_log.jsonl`：演示级最近操作记录；不是正式审计。
-- `data/processed/jiwei_demo.duckdb` 中的法规内容三表：`regulation_documents`（法规元数据）、`regulation_articles`（法条主记录）、`regulation_change_log`（旧值/新值/原因/操作人/时间）。`regulations.jsonl` 与 `regulations_meta.json` 是由 DuckDB 内容主库重建的物化检索索引，日常维护请在管理台“内容维护”操作，不要直接改 JSONL。
-- `data/eval/p2_semantic_eval.jsonl`：40 题内部 P2 聚合问数评测集（问题 + 标准 QueryPlan + 标准 SQL + 行数）。
-- `data/eval/p2_semantic_results_*.jsonl`、`p2_semantic_summary_*.json`：3B/0.5B 的原始与规范化后评测结果。
-- 评测方法与结果见仓库 `docs/p2-semantic-validation.md`。评测集为项目自建，不构成真实业务基准。
-
-> 语义层和评测集的指标口径与合成数据 schema 绑定；如果重跑 `scripts/generate_synthetic.py` 改变数据，请重新执行 `build_p2_eval.py` 生成标准结果并重新评测。
+- 正式上线前替换预置数据时，请保留数据来源、批次、时间和责任人记录，并完成分类分级、脱敏、权限审批和审计；
+- 公开采购与法规均有覆盖范围/时效边界，正式引用前请核对上游原始数据与官方最新文本；
+- 每次数据或指标口径变化后，重新执行数据校验、更新数据字典，并复测数据问答与线索核查结果；
+- 不要把真实敏感数据上传至公网模型；模型与数据边界见技术文档第 7、9 节。

@@ -1,9 +1,9 @@
-"""构建本地 DuckDB 演示库。
+"""构建本地 DuckDB 分析库。
 
 表：
   procurement_projects  公开政府采购项目（来源：ccgp_data.json）
-  persons               合成人员（虚构）
-  benefit_payments      合成惠民补贴发放记录（虚构）
+  persons               人员信息（预置）
+  benefit_payments      惠民补贴发放记录（预置）
 视图：
   benefit_payment_details  发放记录 + 人员信息
 """
@@ -19,7 +19,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
 PROC = ROOT / "data" / "processed"
-DB_PATH = PROC / "jiwei_demo.duckdb"
+DB_PATH = PROC / "jiwei.duckdb"
 PROC.mkdir(parents=True, exist_ok=True)
 
 
@@ -49,14 +49,14 @@ def load_procurement() -> pd.DataFrame:
 
 
 def load_persons() -> pd.DataFrame:
-    df = pd.read_csv(RAW / "synthetic" / "persons.csv", dtype=str)
+    df = pd.read_csv(RAW / "builtin" / "persons.csv", dtype=str)
     df["death_date"] = pd.to_datetime(df["death_date"], errors="coerce").dt.date
     return df
 
 
 def load_payments() -> pd.DataFrame:
     df = pd.read_csv(
-        RAW / "synthetic" / "benefit_payments.csv",
+        RAW / "builtin" / "benefit_payments.csv",
         dtype={
             "payment_id": str,
             "person_id": str,
@@ -123,9 +123,9 @@ def main() -> None:
     con.execute("""CREATE OR REPLACE TABLE data_dictionary AS
         SELECT * FROM (VALUES
             ('procurement_projects', '公开政府采购项目', 'id：项目编号；title：项目名称；industry：行业；province：省份；phase：采购阶段；budget_wan：预算（万元）；agency：采购单位；agent：代理机构；date：公告日期；is_it：是否信息化项目；it_type：信息化类型；is_ministry：是否部委；winner：中标单位（公开数据覆盖有限）'),
-            ('persons', '合成人员信息（虚构）', 'person_id：人员编号；name：姓名（虚构）；village：村；status：生存状态；death_date：死亡日期；bank_account：银行账号（虚构）'),
-            ('benefit_payments', '合成惠民补贴发放记录（虚构）', 'payment_id：发放记录号；person_id：人员编号；project：补贴项目；amount：金额（元）；pay_date：发放日期；bank_account：收款账号（虚构）；approver：审核人（虚构）'),
-            ('benefit_payment_details', '合成发放记录+人员信息视图（虚构）', '在 benefit_payments 基础上增加 name、village、status、death_date')
+            ('persons', '人员信息（预置）', 'person_id：人员编号；name：姓名；village：村；status：生存状态；death_date：死亡日期；bank_account：银行账号（脱敏）'),
+            ('benefit_payments', '惠民补贴发放记录（预置）', 'payment_id：发放记录号；person_id：人员编号；project：补贴项目；amount：金额（元）；pay_date：发放日期；bank_account：收款账号（脱敏）；approver：审核人'),
+            ('benefit_payment_details', '惠民补贴发放记录 + 人员信息视图', '在 benefit_payments 基础上增加 name、village、status、death_date')
         ) AS t(table_name, description, columns)
     """)
 
@@ -143,9 +143,9 @@ def main() -> None:
         "- `id` 项目编号；`title` 项目名称；`industry` 行业；`province` 省份；`phase` 采购阶段\n"
         "- `budget_wan` 预算金额（万元）；`agency` 采购单位；`agent` 代理机构；`date` 公告日期\n"
         "- `is_it` 是否信息化项目；`it_type` 信息化类型；`is_ministry` 是否部委；`winner` 中标单位\n\n"
-        "## benefit_payments（合成补贴发放记录）\n"
+        "## benefit_payments（惠民补贴发放记录）\n"
         "- `payment_id` 发放记录号；`person_id` 人员编号；`project` 补贴项目；`amount` 金额（元）；`pay_date` 发放日期；`bank_account` 银行账号；`approver` 审核人\n\n"
-        "## persons（合成人员）\n"
+        "## persons（人员信息）\n"
         "- `person_id` 人员编号；`name` 姓名；`village` 村；`status` 状态（正常/死亡）；`death_date` 死亡日期；`bank_account` 银行账号\n\n"
         "## benefit_payment_details（视图）\n"
         "- benefit_payments + name、village、status、death_date\n",

@@ -1,6 +1,6 @@
-"""轻量操作记录：用于工作台“最近操作”和演示审计感。
+"""轻量操作记录：用于工作台“最近操作”。
 
-只记录演示环境中的操作摘要；真实生产环境应接入正式审计、权限和留存机制。
+仅记录操作摘要；正式环境应接入统一审计、权限和留存机制。
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def log_activity(module: str, action: str, status: str = "成功", detail: str =
         with LOG_PATH.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except Exception:
-        # 日志写入失败不能阻断主业务/演示流程
+        # 日志写入失败不能阻断主业务流程
         pass
 
 

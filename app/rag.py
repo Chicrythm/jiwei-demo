@@ -116,7 +116,7 @@ SYSTEM_PROMPT = """你是纪检监察业务辅助助手。你只能依据下面�
 1. 先给简洁结论，再列依据和适用要点；
 2. 每处结论后用 [编号] 标注所依据的片段；
 3. 如果片段不足以回答，明确说“现有检索结果不足以支持结论”，并说明还需要查什么；
-4. 这是演示辅助，不替代人工审核、定性量纪或官方法律意见；不要使用“已构成违纪”“应当给予处分”等最终定性表述。
+4. 本回答仅作辅助参考，不替代人工审核、定性量纪或官方法律意见；不要使用“已构成违纪”“应当给予处分”等最终定性表述。
 5. 用中文回答，尽量简洁。"""
 
 
@@ -137,7 +137,7 @@ def answer_question(
         "provider": llm.provider if llm else "offline",
     }
     if not hits or hits[0].score <= 0:
-        result["answer"] = "未检索到相关的法规条文。建议换一个更具体的问题词，或确认本地法规索引是否已构建。"
+        result["answer"] = "未找到相关的法规条文，请尝试更具体的关键词，或调整法规范围。"
         result["hits"] = []
         return result
 
@@ -152,19 +152,19 @@ def answer_question(
             result["used_llm"] = True
             cited = {int(x) for x in re.findall(r"\[(\d+)\]", answer)}
             if not cited:
-                result["warning"] = "模型回答中没有出现 [编号] 引用，请逐条核对下方原文。"
+                result["warning"] = "回答中未标注引用编号，请以法规原文为准逐条核对。"
             else:
                 invalid = sorted(n for n in cited if n < 1 or n > len(hits))
                 if invalid:
-                    result["warning"] = f"模型引用了不存在的片段编号 {invalid}；请以检索原文为准。"
+                    result["warning"] = "回答中的引用编号与检索到的法规原文不一致，请以法规原文为准。"
                 else:
-                    result["warning"] = "引用编号对应下方“检索原文”，请以原文为准。"
+                    result["warning"] = "引用编号对应下方“法规原文”，请以原文为准。"
             return result
         except LLMUnavailable as exc:
-            result["warning"] = f"{exc} 已改用离线检索结果。"
+            result["warning"] = f"{exc} 已提供法规检索结果。"
 
     # 离线/失败兜底：直接展示最相关条文
-    fallback_lines = ["当前未调用大模型，以下是系统检索到的相关条文（离线检索结果）："]
+    fallback_lines = ["当前未启用模型生成，以下是检索到的相关法规条文："]
     for h in hits[:3]:
         snippet = re.sub(r"\s+", " ", h.text).strip()
         if len(snippet) > 240:

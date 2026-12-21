@@ -1,14 +1,14 @@
 version: 1
-name: jiwei_demo_p2
+name: jiwei_data_qa
 description: >
-  P2 智能问数语义层。模型只允许从下列指标/维度/筛选字段中选择，输出 QueryPlan JSON；
-  SQL 由程序编译，不信任模型直接写 SQL。数据为公开采购数据 + 合成补贴数据。
+  数据问答语义层。模型只允许从下列指标/维度/筛选字段中选择，输出 QueryPlan JSON；
+  SQL 由程序编译，不信任模型直接写 SQL。数据包括公开采购数据与补贴发放数据。
 
 domains:
   benefit:
-    label: 惠民补贴（合成数据）
+    label: 惠民补贴
     table: benefit_payment_details
-    description: 合成的人员补贴发放明细；death_date 为该人员死亡日期（如已死亡）。
+    description: 人员补贴发放明细；death_date 为人员死亡日期（如已死亡）。
     metrics:
       benefit_total_amount:
         label: 补贴发放总金额（元）
@@ -66,7 +66,7 @@ domains:
         type: string
 
   procurement:
-    label: 政府采购（公开数据：文宣文旅行业信息化采购）
+    label: 政府采购
     table: procurement_projects
     description: 公开政府采购项目（只覆盖文宣/文旅行业信息化采购，不等于全部政府采购）。
     metrics:

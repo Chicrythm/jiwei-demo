@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一键启动 Demo（本机 mac/Linux）。首次会创建虚拟环境、准备数据，并尝试启动本地 Ollama。
+# 一键启动服务（本机 mac/Linux）。首次会创建虚拟环境、准备数据，并尝试启动本地 Ollama。
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -16,7 +16,7 @@ if [[ -z "${PYTHON_BIN:-}" ]]; then
   elif command -v python3 >/dev/null 2>&1; then
     PYTHON_BIN="$(command -v python3)"
   else
-    echo "未找到 Python 3.11+。请先安装 Python，或用 PYTHON_BIN=/path/to/python3.11 ./run_demo.sh 指定。"
+    echo "未找到 Python 3.11+。请先安装 Python，或用 PYTHON_BIN=/path/to/python3.11 ./run.sh 指定。"
     exit 1
   fi
 fi
@@ -40,9 +40,9 @@ if [[ ! -x "$PY" ]]; then
   fi
 fi
 
-if [[ ! -f data/processed/regulations.jsonl || ! -f data/processed/jiwei_demo.duckdb ]]; then
+if [[ ! -f data/processed/regulations.jsonl || ! -f data/processed/jiwei.duckdb ]]; then
   echo "[2/4] 生成/解析数据并构建 DuckDB ..."
-  "$PY" scripts/generate_synthetic.py
+  "$PY" scripts/generate_builtin_data.py
   "$PY" scripts/parse_regulations.py
   "$PY" scripts/build_db.py
 fi
@@ -79,7 +79,7 @@ if [[ "${SKIP_OLLAMA:-0}" != "1" ]] && [[ -n "$OLLAMA_BIN" ]]; then
       "$OLLAMA_BIN" create "$OLLAMA_MODEL" -f .run/Modelfile
     else
       echo "首次需要下载模型 $OLLAMA_MODEL（仅需一次）..."
-      "$OLLAMA_BIN" pull "$OLLAMA_MODEL" || echo "模型下载失败；Demo 会自动使用离线兜底模式。"
+      "$OLLAMA_BIN" pull "$OLLAMA_MODEL" || echo "模型下载失败；系统会自动使用离线模式。"
     fi
   fi
 else

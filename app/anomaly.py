@@ -1,4 +1,4 @@
-"""P4：规则筛查 + 可选大模型生成核查提示（合成数据，仅作线索辅助）。"""
+"""线索核查：规则筛查 + 可选模型生成核查提示（仅作线索辅助）。"""
 from __future__ import annotations
 
 import json
@@ -11,8 +11,8 @@ import pandas as pd
 from .llm import LLMClient, LLMUnavailable
 
 ROOT = Path(__file__).resolve().parents[1]
-DB_PATH = ROOT / "data" / "processed" / "jiwei_demo.duckdb"
-PATTERNS_PATH = ROOT / "data" / "raw" / "synthetic" / "injected_patterns.json"
+DB_PATH = ROOT / "data" / "processed" / "jiwei.duckdb"
+PATTERNS_PATH = ROOT / "data" / "raw" / "builtin" / "injected_patterns.json"
 
 RULES: list[dict[str, str]] = [
     {
@@ -90,7 +90,7 @@ def rule_stats(df: pd.DataFrame) -> dict[str, Any]:
 
 
 def self_check(results: dict[str, pd.DataFrame]) -> dict[str, Any]:
-    """和合成数据的注入模式核对，仅验证规则链路，不代表真实场景检出率。"""
+    """与已知规则场景核对，仅验证规则链路，不代表真实场景检出率。"""
     patterns = json.loads(PATTERNS_PATH.read_text(encoding="utf-8"))
     inj = patterns["injected"]
     checks: dict[str, Any] = {}
@@ -163,7 +163,7 @@ def deterministic_brief(results: dict[str, pd.DataFrame]) -> str:
 def llm_brief(results: dict[str, pd.DataFrame], llm: LLMClient | None) -> dict[str, Any]:
     deterministic = deterministic_brief(results)
     if not llm or llm.provider == "offline":
-        return {"text": deterministic, "used_llm": False, "warning": "离线模式，使用模板摘要。"}
+        return {"text": deterministic, "used_llm": False, "warning": "当前使用标准核查提示，未调用模型。"}
     parts = []
     for rule in RULES:
         df = results.get(rule["id"], pd.DataFrame())
@@ -190,6 +190,6 @@ def llm_brief(results: dict[str, pd.DataFrame], llm: LLMClient | None) -> dict[s
             temperature=0.1,
             max_tokens=500,
         )
-        return {"text": text, "used_llm": True, "warning": "AI 摘要仅基于合成规则命中统计，必须逐条核对原始记录。"}
+        return {"text": text, "used_llm": True, "warning": "核查提示基于规则命中统计生成，请逐条核对原始记录。"}
     except LLMUnavailable as exc:
-        return {"text": deterministic, "used_llm": False, "warning": f"{exc} 已使用离线模板摘要。"}
+        return {"text": deterministic, "used_llm": False, "warning": f"{exc} 已使用标准核查提示。"}
