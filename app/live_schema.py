@@ -35,6 +35,9 @@ _PREFERRED_ORDER = [
     "data_dictionary",
 ]
 _EXTRA_JOIN_KEYS = {"bank_account"}
+# Internal rule-management tables remain readable, but are not used for same-name join inference
+# (otherwise generic keys like change_id would falsely link rule versions with regulation changes).
+_RELATION_EXCLUDE_TABLES = {"anomaly_rules", "anomaly_rule_versions"}
 
 
 def _read_table_descriptions(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
@@ -99,6 +102,8 @@ def load_live_schema(db_path: str | Path | None = None) -> dict[str, Any]:
 
         by_col: dict[str, list[tuple[str, str]]] = defaultdict(list)
         for tname in ordered:
+            if tname in _RELATION_EXCLUDE_TABLES:
+                continue
             for col in cols_by_table.get(tname, []):
                 cname = col["name"]
                 if cname.endswith("_id") or cname in _EXTRA_JOIN_KEYS:

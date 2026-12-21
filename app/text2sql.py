@@ -238,6 +238,8 @@ def _source_note(sql: str) -> str:
         sources.append("法规内容数据")
     if "data_dictionary" in sql:
         sources.append("数据字典")
+    if "anomaly_rule" in sql:
+        sources.append("核查规则配置")
     if not sources:
         return "来自当前工作区数据（全库实时结构）。"
     return ("使用了" if len(sources) == 1 else "同时使用了") + "、".join(sources) + "。"

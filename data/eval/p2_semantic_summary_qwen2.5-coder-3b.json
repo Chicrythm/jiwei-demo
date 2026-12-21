@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-21T16:13:14",
+  "generated_at": "2026-12-21T16:43:54",
   "model": "qwen2.5-coder:3b",
   "provider": "ollama",
   "total": 40,
@@ -16,5 +16,5 @@
     "passed": 20,
     "exact_rate": 1.0
   },
-  "elapsed_s": 31.2
+  "elapsed_s": 35.8
 }

@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.activity import log_activity, recent_activities  # noqa: E402
-from app.anomaly import RULES, deterministic_brief, llm_brief, run_rules, self_check, rule_stats  # noqa: E402
+from app.anomaly import deterministic_brief, llm_brief, rule_stats, run_rules  # noqa: E402
 from app.catalog import load_catalog  # noqa: E402
 from app.docgen import export_docx, generate_report, load_clues  # noqa: E402
 from app.docgen_structured import generate_structured_report  # noqa: E402
@@ -30,6 +30,19 @@ from app.llm import DEEPSEEK_API_KEY, LLMClient, probe_connection  # noqa: E402
 from app.live_schema import load_live_schema  # noqa: E402
 from app.p2_service import ask_p2, recommended_engine  # noqa: E402
 from app.rag import RegulationIndex, answer_question  # noqa: E402
+from app.rule_admin import (  # noqa: E402
+    RISK_LEVELS,
+    audit_counts,
+    create_rule,
+    list_rules,
+    recent_rule_changes,
+    rule_signature,
+    rule_tables,
+    set_rule_enabled,
+    suggest_rule_sql,
+    update_rule,
+    validate_rule_sql,
+)
 from app.regulation_admin import (  # noqa: E402
     add_article,
     add_document,
@@ -519,7 +532,7 @@ def go_vehicle_query() -> None:
     st.session_state["nav"] = "数据问答"
 
 
-SYSTEM_VERSION = "V2.3"
+SYSTEM_VERSION = "V2.4"
 PROVIDER_LABELS = {"ollama": "本地 Ollama", "deepseek": "DeepSeek API", "offline": "离线模式"}
 
 
@@ -699,7 +712,7 @@ with st.sidebar:
     st.divider()
     nav = st.radio(
         "功能导航",
-        ["工作台", "法规检索", "数据问答", "文书起草", "线索核查", "数据资产", "内容管理", "模型服务", "使用帮助", "系统信息"],
+        ["工作台", "法规检索", "数据问答", "文书起草", "线索核查", "规则配置", "数据资产", "内容管理", "模型服务", "使用帮助", "系统信息"],
         index=0,
         key="nav",
         label_visibility="visible",
@@ -784,8 +797,9 @@ if nav == "工作台":
             "1. **法规检索**：输入问题，查看回答与法规原文。\n"
             "2. **数据问答**：查询统计数据，查看结果与数据来源。\n"
             "3. **文书起草**：选择线索记录，生成草稿并核对导出。\n"
-            "4. **线索核查**：查看规则命中明细与核查提示。\n"
-            "5. **数据资产 / 内容管理**：接入数据表、维护法规内容并查看变更记录。"
+            "4. **线索核查**：点击“开始筛查”后查看命中明细与核查提示；筛查前默认不显示结果。\n"
+            "5. **规则配置**：查看、启停、新增或修改核查规则，保存后下一次筛查立即生效。\n"
+            "6. **数据资产 / 内容管理**：接入数据表、维护法规内容并查看变更记录。"
         )
     with right:
         st.markdown("### 系统状态")
@@ -1182,49 +1196,99 @@ elif nav == "线索核查":
     page_head(
         "线索服务",
         "线索核查",
-        "按规则识别补贴发放中的疑似异常线索，查看命中明细并生成核查提示。",
+        "按当前启用规则识别补贴发放中的疑似异常线索，查看命中明细并生成核查提示。",
     )
     st.markdown("<div class='note-box'>规则命中仅作为进一步核查的线索，不构成违纪违法认定；请结合原始材料逐项核实，共用账号等弱信号需排除合理情形。</div>", unsafe_allow_html=True)
     st.write("")
 
-    if "p4_results" not in st.session_state:
-        st.session_state.p4_results = run_rules()
-    results = st.session_state.p4_results
+    rule_load_error = None
+    try:
+        all_rules = list_rules(include_disabled=True)
+        enabled_rules = [r for r in all_rules if r.get("enabled")]
+        rule_sig = rule_signature(enabled_rules)
+    except Exception as exc:
+        all_rules, enabled_rules, rule_sig = [], [], ""
+        rule_load_error = exc
 
-    if st.button("重新筛查", key="p4_run"):
-        with loading_state("正在重新筛查补贴记录…", "请稍候，完成后会显示最新命中明细。"):
-            st.session_state.p4_results = run_rules()
-        st.session_state.p4_ai = None
-        results = st.session_state.p4_results
-        log_activity("线索核查", "执行线索核查", "成功", f"命中 {sum(len(df) for df in results.values())} 条")
+    if rule_load_error is not None:
+        notice("error", "规则配置暂时不可用", friendly_error_text(rule_load_error, "无法读取规则配置，请稍后重试。"), "请刷新页面重试；如仍失败，请联系系统管理员。")
+        technical_detail(rule_load_error)
+        st.stop()
+
+    stale = st.session_state.get("p4_results") is not None and st.session_state.get("p4_signature") != rule_sig
+    if stale:
+        st.session_state.pop("p4_results", None)
+        st.session_state.pop("p4_ai", None)
+        st.session_state["p4_rule_changed"] = True
+
+    ctx1, ctx2 = st.columns([4, 1])
+    with ctx1:
+        st.caption(f"当前启用 {len(enabled_rules)} 条规则（共 {len(all_rules)} 条）；规则配置修改后，下一次筛查自动使用最新版本。")
+    with ctx2:
+        st.button("规则配置", key="p4_go_rules", on_click=set_widget, args=("nav", "规则配置"))
+
+    if st.session_state.get("p4_rule_changed"):
+        notice("info", "规则配置已更新", "检测到规则配置发生变化，上一次筛查结果已清空。", "请点击“开始筛查”，使用最新启用的规则重新生成命中明细。")
+        st.session_state.pop("p4_rule_changed", None)
+
+    if not enabled_rules:
+        notice("warning", "暂无启用的规则", "当前没有可执行的筛查规则。", "请点击“规则配置”启用或新增规则，然后返回这里开始筛查。")
+        st.stop()
+
+    run_label = "重新筛查" if st.session_state.get("p4_results") is not None else "开始筛查"
+    if st.button(run_label, type="primary", key="p4_run"):
+        run_error = None
+        with loading_state("正在按最新启用规则筛查补贴记录…", "请稍候，完成后会显示命中明细与核查提示。"):
+            try:
+                new_results = run_rules(enabled_rules)
+            except Exception as exc:
+                run_error = exc
+        if run_error is not None:
+            st.session_state.pop("p4_results", None)
+            st.session_state.pop("p4_ai", None)
+            notice("error", "筛查未完成", friendly_error_text(run_error, "规则执行没有完成，请稍后重试。"), "请到“规则配置”检查启用规则的 SQL 能否正常执行；修改后重试。")
+            technical_detail(run_error)
+        else:
+            st.session_state["p4_results"] = new_results
+            st.session_state["p4_signature"] = rule_sig
+            st.session_state["p4_ai"] = None
+            st.session_state.pop("p4_rule_changed", None)
+            log_activity("线索核查", "执行线索核查", "成功", f"命中 {sum(len(df) for df in new_results.values())} 条；规则 {len(enabled_rules)} 条")
+            st.rerun()
+
+    results = st.session_state.get("p4_results")
+    if results is None:
+        notice("info", "尚未开始筛查", f"当前已启用 {len(enabled_rules)} 条规则。点击“开始筛查”后，这里会显示命中概览、命中明细与核查提示。", "可先到“规则配置”查看、启停或新增规则；保存后回到这里重新筛查。")
+        st.stop()
 
     total_rows = sum(len(df) for df in results.values())
     active_rules = sum(1 for df in results.values() if not df.empty)
+    builtin_enabled = sum(1 for r in enabled_rules if r.get("built_in"))
+    custom_enabled = len(enabled_rules) - builtin_enabled
     if total_rows:
-        notice("success", "线索筛查完成", f"已完成规则筛查，共命中 {total_rows} 条，涉及 {active_rules} 类规则。", "请结合原始材料逐条核实；规则命中不等于违纪违法。")
+        notice("success", "线索筛查完成", f"已按当前启用规则完成筛查，共命中 {total_rows} 条，涉及 {active_rules} 条规则。", "请结合原始材料逐条核实；规则命中不等于违纪违法。")
     else:
-        notice("info", "线索筛查完成", "本次未发现命中记录。", "可以重新筛查，或确认数据范围与规则配置。")
+        notice("info", "线索筛查完成", "本次未发现命中记录。", "可在“规则配置”调整规则后重新筛查。")
     k1, k2, k3 = st.columns(3)
     with k1:
-        st.markdown(kpi("规则命中记录", f"{total_rows}", "三类规则合计，含同一记录被多条规则命中的情况"), unsafe_allow_html=True)
+        st.markdown(kpi("规则命中记录", f"{total_rows}", "本轮启用规则合计，含同一记录被多条规则命中的情况"), unsafe_allow_html=True)
     with k2:
-        st.markdown(kpi("有命中的规则", f"{active_rules} / {len(RULES)}", "规则清单：R1 死亡后领取 / R2 重复发放 / R3 共用账号"), unsafe_allow_html=True)
+        st.markdown(kpi("有命中的规则", f"{active_rules} / {len(enabled_rules)}", f"本轮共执行 {len(enabled_rules)} 条启用规则"), unsafe_allow_html=True)
     with k3:
-        ck = self_check(results)
-        r3 = ck.get("R3", {})
-        st.markdown(kpi("规则校验", "3 / 3", f"R3 命中 {r3.get('flagged_accounts')} 个账号：{r3.get('injected_accounts')} 个为规则异常、{r3.get('benign_looking_accounts')} 个为疑似家庭共用账号"), unsafe_allow_html=True)
+        st.markdown(kpi("规则来源", f"内置 {builtin_enabled} · 自定义 {custom_enabled}", "来自“规则配置”的当前启用版本"), unsafe_allow_html=True)
+    st.caption("本轮使用规则：" + "、".join(f"{r['id']} {r['name']}" for r in enabled_rules))
     st.write("")
 
     # 命中统计图
     chart_df = pd.DataFrame(
-        [{"规则": f"{r['id']} {r['name']}", "命中记录": len(results.get(r["id"], pd.DataFrame()))} for r in RULES]
+        [{"规则": f"{r['id']} {r['name']}", "命中记录": len(results.get(r["id"], pd.DataFrame()))} for r in enabled_rules]
     ).set_index("规则")
     st.markdown("### 命中分布")
     st.bar_chart(chart_df, height=260)
 
     # 规则卡片
-    cols = st.columns(len(RULES))
-    for col, rule in zip(cols, RULES):
+    cols = st.columns(len(enabled_rules))
+    for col, rule in zip(cols, enabled_rules):
         df = results.get(rule["id"], pd.DataFrame())
         stats = rule_stats(df)
         with col:
@@ -1242,9 +1306,9 @@ elif nav == "线索核查":
                 st.caption(f"核查方向：{rule['advice']}")
 
     st.markdown("### 命中明细")
-    tabs = st.tabs([f"{r['id']} {r['name']}（{len(results.get(r['id'], pd.DataFrame()))}）" for r in RULES])
+    tabs = st.tabs([f"{r['id']} {r['name']}（{len(results.get(r['id'], pd.DataFrame()))}）" for r in enabled_rules])
     all_hits = []
-    for tab, rule in zip(tabs, RULES):
+    for tab, rule in zip(tabs, enabled_rules):
         df = results.get(rule["id"], pd.DataFrame())
         with tab:
             if df.empty:
@@ -1278,7 +1342,7 @@ elif nav == "线索核查":
     ai_label = "生成核查提示（模板）" if llm.provider == "offline" else ("生成核查提示（实验）" if "0.5b" in llm.model.lower() else "生成核查提示")
     if st.button(ai_label, key="p4_ai_run"):
         with loading_state("正在整理核查提示…", "请稍候，完成后会显示核查提示。"):
-            ai_result = llm_brief(results, llm)
+            ai_result = llm_brief(results, llm, rules=enabled_rules)
         st.session_state.p4_ai = ai_result
         log_activity("线索核查", "生成核查提示", "成功", f"方式：{'模型生成' if ai_result.get('used_llm') else '标准模板'}")
     ai = st.session_state.get("p4_ai")
@@ -1289,26 +1353,219 @@ elif nav == "线索核查":
             notice("info", "已生成标准核查提示", ai.get("warning") or "当前未调用模型，已使用标准提示。", "结果仅作辅助参考，请核对原始记录。")
         st.markdown(ai["text"])
     else:
-        st.markdown(deterministic_brief(results))
+        st.markdown(deterministic_brief(results, enabled_rules))
         if "0.5b" in (llm.model or "").lower():
             st.caption("可点击上方按钮基于命中统计生成核查提示；轻量模型效果有限，也可直接使用上方标准提示。")
         else:
             st.caption("可点击上方按钮基于命中统计生成核查提示；结果仅作辅助参考，请人工核对原始记录。")
 
-    with st.expander("规则校验（用于核对规则配置，不代表实际检出率）"):
-        ck = self_check(results)
-        st.markdown(
-            "- **R1 死亡后领取**：预设 %s 条支付记录，规则命中 %s 条，覆盖率 %s。\n"
-            "- **R2 重复发放**：预设 %s 组，规则命中 %s 组，覆盖率 %s。\n"
-            "- **R3 共用账号**：预设 %s 个异常账号，规则命中 %s 个账号，覆盖率 %s；命中账号中预设异常占比 %s（另有 1 个疑似家庭共用账号）。"
-            % (
-                ck["R1"]["injected_payments"], ck["R1"]["flagged_payments"], ck["R1"]["recall"],
-                ck["R2"]["injected_groups"], ck["R2"]["flagged_groups"], ck["R2"]["recall"],
-                ck["R3"]["injected_accounts"], ck["R3"]["flagged_accounts"], ck["R3"]["recall"],
-                ck["R3"].get("flagged_precision_vs_injected"),
+    with st.expander("本轮规则说明（来自规则配置）"):
+        for r in enabled_rules:
+            st.markdown(f"- **{r['id']} · {r['name']}**（{r['risk']}风险）：{r['description']}")
+        st.caption("规则可在“规则配置”中查看、启停、新增或修改；筛查只读执行，结果需要人工核对。")
+
+# ----------------------------------------------------------------------------
+# 规则配置
+# ----------------------------------------------------------------------------
+elif nav == "规则配置":
+    page_head(
+        "线索服务",
+        "规则配置",
+        "查看、启停、新增和修改线索核查规则；保存后立即生效，下一次筛查自动使用最新启用配置。",
+    )
+    if st.session_state.get("rc_flash"):
+        notice("success", "操作成功", st.session_state.pop("rc_flash"), "已保存；回到“线索核查”点击“开始筛查”即可使用最新启用规则。")
+
+    try:
+        all_rules = list_rules(include_disabled=True)
+        counts = audit_counts()
+    except Exception as exc:
+        notice("error", "规则配置暂时不可用", friendly_error_text(exc, "无法读取规则配置，请稍后重试。"), "请刷新页面重试；如仍失败，请联系系统管理员。")
+        technical_detail(exc)
+        st.stop()
+
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.markdown(kpi("规则总数", f"{counts['total']}", "系统内置 + 自定义规则"), unsafe_allow_html=True)
+    with c2:
+        st.markdown(kpi("已启用", f"{counts['enabled']}", "下一次筛查会执行这些规则"), unsafe_allow_html=True)
+    with c3:
+        st.markdown(kpi("自定义规则", f"{counts['custom']}", "内置规则保留为模板"), unsafe_allow_html=True)
+    with c4:
+        _last = max((r.get("updated_at") or "" for r in all_rules), default="—")
+        st.markdown(kpi("最近更新", _last[:16] if _last != "—" else "—", "新增、修改或启停都会留痕"), unsafe_allow_html=True)
+
+    operator = st.text_input("操作人", value=st.session_state.get("rc_operator", "系统管理员"), key="rc_operator")
+    st.caption("规则保存在本地 DuckDB；只有启用中的规则会进入下一次筛查。修改规则后请回到“线索核查”点击“开始筛查”。")
+
+    if st.session_state.get("rc_next_mode"):
+        st.session_state["rc_action"] = st.session_state.pop("rc_next_mode")
+    rc_action = st.radio("规则操作", ["规则列表", "新增规则", "编辑自定义规则", "变更记录"], horizontal=True, key="rc_action")
+
+    if rc_action == "规则列表":
+        if not all_rules:
+            notice("info", "暂无规则", "当前还没有任何核查规则。", "请到“新增规则”创建第一条规则。")
+        else:
+            rows = []
+            for r in all_rules:
+                rows.append({
+                    "编号": r["id"],
+                    "规则名称": r["name"],
+                    "风险": r["risk"],
+                    "状态": "启用" if r["enabled"] else "已停用",
+                    "来源": "系统内置" if r["built_in"] else "自定义",
+                    "版本": f"v{r['version']}",
+                    "关联数据表": "、".join(rule_tables(r["sql"])) or "—",
+                    "最近更新": (r["updated_at"] or "")[:16],
+                })
+            st.markdown("### 当前规则")
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+            rule_labels = {r["id"]: f"{r['id']} · {r['name']}" for r in all_rules}
+            selected_id = st.selectbox("查看规则详情", [r["id"] for r in all_rules], format_func=lambda x: rule_labels.get(x, x), key="rc_view_rule")
+            sel = next(r for r in all_rules if r["id"] == selected_id)
+            with st.container(border=True):
+                _state_badge = "badge-green" if sel["enabled"] else "badge-gray"
+                _risk_badge = "badge-red" if sel["risk"] == "高" else ("badge-amber" if sel["risk"] == "中" else "badge-blue")
+                st.markdown(
+                    f"**{sel['id']} · {sel['name']}**　<span class='badge {_risk_badge}'>{sel['risk']}风险</span>　"
+                    f"<span class='badge {_state_badge}'>{'启用中' if sel['enabled'] else '已停用'}</span>",
+                    unsafe_allow_html=True,
+                )
+                st.caption(f"来源：{'系统内置' if sel['built_in'] else '自定义'}　·　版本 v{sel['version']}　·　关联数据表：{'、'.join(rule_tables(sel['sql'])) or '—'}　·　最近更新：{sel['updated_at']}")
+                st.markdown(f"**规则说明**：{sel['description'] or '—'}")
+                st.markdown(f"**核查建议**：{sel['advice'] or '—'}")
+                st.code(sel["sql"], language="sql")
+                if sel["built_in"]:
+                    st.caption("系统内置规则不支持直接修改；可以停用，或复制其 SQL 到“新增规则”中另存为自定义规则。")
+                else:
+                    st.caption("这是自定义规则，可到“编辑自定义规则”修改名称、说明或 SQL。")
+            _confirm = st.checkbox(
+                f"我确认{'停用' if sel['enabled'] else '启用'}规则 {sel['id']}",
+                key=f"rc_toggle_confirm_{sel['id']}",
             )
-        )
-        st.caption("规则校验基于内置场景数据，用于确认规则配置与数据链路；实际误报率、覆盖率需在正式数据上评估。")
+            if st.button("停用该规则" if sel["enabled"] else "启用该规则", disabled=not _confirm, key=f"rc_toggle_{sel['id']}"):
+                try:
+                    with loading_state("正在保存规则状态并刷新筛查配置…"):
+                        set_rule_enabled(sel["id"], not sel["enabled"], operator or "系统管理员", "在规则列表中" + ("停用" if sel["enabled"] else "启用"))
+                except Exception as exc:
+                    notice("error", "状态没有保存成功", friendly_error_text(exc, "规则状态保存失败，请稍后重试。"), "原状态保持不变；请刷新页面后重试。")
+                    technical_detail(exc)
+                else:
+                    st.session_state["rc_flash"] = f"已{'停用' if sel['enabled'] else '启用'}规则 {sel['id']} · {sel['name']}；下一次筛查会使用最新启用配置。"
+                    st.session_state["rc_next_mode"] = "规则列表"
+                    st.rerun()
+
+    elif rc_action == "新增规则":
+        notice("info", "新增自定义规则", "规则 SQL 必须是一条只读 SELECT；保存前请先“校验并试跑”。保存后自动启用，并进入下一次筛查。", "需要帮助时，可先用模型根据当前全部表结构生成 SQL 草稿，再人工核对。")
+        st.markdown("### 新增规则")
+        n_name = st.text_input("规则名称", key="rc_new_name", placeholder="例如：同一人同月多次大额领取")
+        n_risk = st.selectbox("风险等级", list(RISK_LEVELS), index=1, key="rc_new_risk")
+        n_desc = st.text_area("规则说明", key="rc_new_desc", height=70, placeholder="说明这条规则筛什么记录、判断口径是什么")
+        n_advice = st.text_area("核查建议", key="rc_new_advice", height=70, placeholder="提示核查人员下一步核对什么材料或情形")
+        ai_cols = st.columns([1, 2])
+        with ai_cols[0]:
+            if st.button("用模型生成 SQL（实验）", key="rc_new_ai"):
+                if not n_name.strip() or not n_desc.strip():
+                    notice("warning", "请先填写规则名称和规则说明", "模型需要先了解规则需求，才能生成 SQL。")
+                else:
+                    ai_error = None
+                    with loading_state("正在根据当前全部表结构生成规则 SQL…", "请稍候，生成后请核对并试跑。"):
+                        try:
+                            suggested_sql = suggest_rule_sql(n_name, n_desc, llm)
+                        except Exception as exc:
+                            ai_error = exc
+                    if ai_error is not None:
+                        notice("error", "SQL 草稿未生成", friendly_error_text(ai_error, "模型暂时没有生成可用 SQL，请稍后重试。"), "可以切换模型服务或手动编写 SQL；生成结果不会自动保存。")
+                        technical_detail(ai_error)
+                    else:
+                        st.session_state["rc_new_sql"] = suggested_sql
+                        st.session_state["rc_new_preview"] = None
+                        notice("success", "SQL 草稿已生成", "已根据当前全部表结构生成 SQL 草稿并填入下方输入框。", "这是未保存的草稿；请核对表、字段和关联关系，先“校验并试跑”，再保存。")
+        with ai_cols[1]:
+            st.caption("模型会实时读取当前全部表/视图结构和同名字段关联；只生成 SQL 草稿，不会自动保存或启用。")
+        n_sql = st.text_area("规则 SQL（单条只读 SELECT）", key="rc_new_sql", height=220, placeholder="SELECT ... FROM ... WHERE ...")
+        with st.expander("SQL 编写提示"):
+            st.markdown("- 只允许单条 DuckDB SELECT（可带 WITH）；禁止 INSERT/UPDATE/DDL/文件函数。\n- 表、字段可参考“数据问答 → 当前可查询的全部表（实时读取）”。\n- 建议返回记录编号、人员/对象、金额、日期等可人工核对的明细字段；明细查询加 LIMIT。\n- 被排除的合理情形（如分笔补发、家庭共用账号）请在“核查建议”里写明，由人工排除。")
+        if st.button("校验并试跑", key="rc_new_test"):
+            try:
+                _v = validate_rule_sql(n_sql)
+            except Exception as exc:
+                notice("error", "试跑未通过", friendly_error_text(exc, "规则 SQL 校验未通过，请检查表名、字段名和语法。"), "请修正 SQL 后重新试跑；只有试跑通过并保存的规则才会参与筛查。")
+                technical_detail(exc)
+            else:
+                st.session_state["rc_new_preview"] = _v
+                _n_msg = "试跑通过，已返回前 5 条预览（实际结果可能更多）；" if _v.get("truncated") else f"试跑通过，命中 {_v['rows']} 条；"
+                notice("success", "试跑通过", _n_msg + f"字段：{', '.join(_v['columns'])}。", "试跑不会保存或启用规则；确认结果后请勾选确认并保存。")
+        _preview_new = st.session_state.get("rc_new_preview")
+        if _preview_new:
+            st.dataframe(_preview_new["preview"], width="stretch", hide_index=True)
+            st.caption("关联数据表：" + ("、".join(_preview_new.get("tables") or []) or "—"))
+        n_confirm = st.checkbox("我确认按上述 SQL 新增并启用该规则", key="rc_new_confirm")
+        n_reason = st.text_input("变更说明（可选）", key="rc_new_reason", placeholder="例如：新增“同一人同月多次大额领取”规则")
+        if st.button("保存并启用", type="primary", disabled=not n_confirm, key="rc_new_save"):
+            try:
+                with loading_state("正在保存新规则并刷新筛查配置…"):
+                    _created = create_rule(n_name, n_risk, n_desc, n_advice, n_sql, True, operator or "系统管理员", n_reason)
+            except Exception as exc:
+                notice("error", "规则未保存", friendly_error_text(exc, "规则保存失败，请检查填写内容和 SQL。"), "请修正后重新点击“校验并试跑”，再确认保存。")
+                technical_detail(exc)
+            else:
+                st.session_state["rc_flash"] = f"已新增并启用规则 {_created['rule_id']}；返回“线索核查”点击“开始筛查”即可使用最新配置。"
+                st.session_state["rc_next_mode"] = "规则列表"
+                st.rerun()
+
+    elif rc_action == "编辑自定义规则":
+        custom_rules = [r for r in all_rules if not r["built_in"]]
+        if not custom_rules:
+            notice("info", "暂无可编辑的自定义规则", "系统内置规则不能直接修改。", "可在“新增规则”中创建自定义规则；内置规则可复制其 SQL 作为模板。")
+        else:
+            edit_labels = {r["id"]: f"{r['id']} · {r['name']}" for r in custom_rules}
+            edit_id = st.selectbox("选择要编辑的自定义规则", [r["id"] for r in custom_rules], format_func=lambda x: edit_labels.get(x, x), key="rc_edit_id")
+            er = next(r for r in custom_rules if r["id"] == edit_id)
+            ek = er["id"] + "_" + str(er["version"])
+            st.markdown("### 编辑自定义规则")
+            e_name = st.text_input("规则名称", value=er["name"], key=f"rc_edit_name_{ek}")
+            e_risk = st.selectbox("风险等级", list(RISK_LEVELS), index=list(RISK_LEVELS).index(er["risk"]) if er["risk"] in RISK_LEVELS else 1, key=f"rc_edit_risk_{ek}")
+            e_desc = st.text_area("规则说明", value=er["description"], key=f"rc_edit_desc_{ek}", height=70)
+            e_advice = st.text_area("核查建议", value=er["advice"], key=f"rc_edit_advice_{ek}", height=70)
+            e_sql = st.text_area("规则 SQL（单条只读 SELECT）", value=er["sql"], key=f"rc_edit_sql_{ek}", height=220)
+            if st.button("校验并试跑", key=f"rc_edit_test_{ek}"):
+                try:
+                    _ev = validate_rule_sql(e_sql)
+                except Exception as exc:
+                    notice("error", "试跑未通过", friendly_error_text(exc, "规则 SQL 校验未通过，请检查表名、字段名和语法。"), "请修正 SQL 后重新试跑；试跑不会修改已保存的规则。")
+                    technical_detail(exc)
+                else:
+                    st.session_state["rc_edit_preview"] = _ev
+                    st.session_state["rc_edit_preview_id"] = ek
+                    _e_msg = "试跑通过，已返回前 5 条预览（实际结果可能更多）；" if _ev.get("truncated") else f"试跑通过，命中 {_ev['rows']} 条；"
+                    notice("success", "试跑通过", _e_msg + f"字段：{', '.join(_ev['columns'])}。", "试跑不会保存；确认后请勾选确认并保存修改。")
+            _preview_edit = st.session_state.get("rc_edit_preview")
+            if _preview_edit and st.session_state.get("rc_edit_preview_id") == ek:
+                st.dataframe(_preview_edit["preview"], width="stretch", hide_index=True)
+            e_confirm = st.checkbox("我确认保存该规则的修改", key=f"rc_edit_confirm_{ek}")
+            e_reason = st.text_input("变更说明（可选）", key=f"rc_edit_reason_{ek}", placeholder="例如：调整阈值或增加排除条件")
+            if st.button("保存修改", type="primary", disabled=not e_confirm, key=f"rc_edit_save_{ek}"):
+                try:
+                    with loading_state("正在保存规则修改并刷新筛查配置…"):
+                        _updated = update_rule(edit_id, e_name, e_risk, e_desc, e_advice, e_sql, operator or "系统管理员", e_reason)
+                except Exception as exc:
+                    notice("error", "修改未保存", friendly_error_text(exc, "规则修改没有保存成功，请稍后重试。"), "原规则保持不变；请修正后重新试跑并保存。")
+                    technical_detail(exc)
+                else:
+                    st.session_state["rc_flash"] = f"已保存规则 {edit_id} 的修改（v{_updated['version']}）；下一次筛查会使用新版本。"
+                    st.session_state["rc_next_mode"] = "规则列表"
+                    st.rerun()
+            st.caption("提示：编辑只对自定义规则开放；内置规则可在“规则列表”中停用，或复制其 SQL 到“新增规则”中另存。")
+
+    elif rc_action == "变更记录":
+        st.markdown("### 规则变更记录")
+        changes = recent_rule_changes(limit=50)
+        if changes.empty:
+            notice("info", "暂无变更记录", "规则新增、修改、启停后，这里会留下记录。")
+        else:
+            st.dataframe(changes, width="stretch", hide_index=True)
+            st.caption("包含内置规则初始化、新增、修改、启用、停用；每次保存都会记录操作人、时间和说明。")
 
 # ----------------------------------------------------------------------------
 # 数据资产
@@ -1781,7 +2038,7 @@ elif nav == "使用帮助":
         "#### 快速上手\n"
         "1. 在左侧“模型选择”选择服务模式：自动（本地优先）、本地 Ollama、DeepSeek API 或离线模式。\n"
         "2. 从功能导航进入“法规检索 / 数据问答 / 文书起草 / 线索核查”完成业务操作。\n"
-        "3. 在“数据资产”查看数据目录、接入新表；在“内容管理”维护法规内容。\n"
+        "3. 在“数据资产”查看数据目录、接入新表；在“内容管理”维护法规内容；在“规则配置”维护线索核查规则。\n"
         "4. 遇到操作问题，可查阅下方常见问题或下载《用户使用手册》。"
     )
     st.markdown("#### 用户使用手册")
@@ -1813,7 +2070,11 @@ elif nav == "使用帮助":
         "- **页面上的绿色或红色提示是什么意思**：绿色表示操作成功；红色表示未完成，下方会说明原因和建议，管理员可展开“查看技术详情”排查。\n"
         "- **如何确认模型接口正常**：进入“模型服务”，点击“测试当前模型连接”；成功会显示“接口连接成功”和响应耗时，失败会给出原因建议。\n"
         "- **如何按全部表实时生成 SQL**：在“数据问答”的查询方式中选择“全库实时 SQL（实验）”；系统每次查询前实时读取当前全部表/视图结构和同名字段关联，无需保存表结构映射。\n"
-        "- **新增数据表后要手工登记结构吗**：全库实时 SQL 会自动读取新表；但若想把新表纳入“指标口径”或“常用问题”，仍需按数据接入流程登记与测试。"
+        "- **新增数据表后要手工登记结构吗**：全库实时 SQL 会自动读取新表；但若想把新表纳入“指标口径”或“常用问题”，仍需按数据接入流程登记与测试。\n"
+        "- **为什么进入“线索核查”没有显示结果**：系统默认不自动执行规则；点击“开始筛查”后才显示命中概览、明细与核查提示，避免等待和展示旧结果。\n"
+        "- **修改规则后什么时候生效**：在“规则配置”保存后立即生效；回到“线索核查”点击“开始筛查”，旧结果会自动清空并以最新启用规则重算。\n"
+        "- **内置规则可以修改吗**：内置规则可停用，不支持直接改 SQL；可在“新增规则”中复制其 SQL，或用模型根据当前全库结构生成 SQL 后另存为自定义规则。\n"
+        "- **规则 SQL 怎么来**：在“规则配置 → 新增规则”中，可点击“用模型生成 SQL（实验）”；系统会实时读取当前全部表结构生成 SQL 草稿，请核对、试跑并人工确认后再保存。"
     )
     st.caption("管理员可查阅项目 documents/技术方案与架构设计.md，了解系统架构、模型与数据接口及部署要求。")
 

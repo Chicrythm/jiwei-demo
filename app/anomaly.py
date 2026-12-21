@@ -9,67 +9,22 @@ import duckdb
 import pandas as pd
 
 from .llm import LLMClient, LLMUnavailable
+from .rule_admin import load_rules
+from .text2sql import validate_sql
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / "data" / "processed" / "jiwei.duckdb"
 PATTERNS_PATH = ROOT / "data" / "raw" / "builtin" / "injected_patterns.json"
 
-RULES: list[dict[str, str]] = [
-    {
-        "id": "R1",
-        "name": "死亡后继续领取",
-        "risk": "高",
-        "description": "人员死亡日期之后仍有补贴发放记录。",
-        "advice": "核对死亡证明、户籍注销记录、补贴发放台账及实际领取人；确认是否存在冒领、代领或审核不严。",
-        "sql": """SELECT payment_id, person_id, name, village, project, amount, pay_date,
-       death_date, bank_account, approver
-FROM benefit_payment_details
-WHERE death_date IS NOT NULL
-  AND pay_date > death_date
-ORDER BY pay_date, person_id""",
-    },
-    {
-        "id": "R2",
-        "name": "疑似重复发放",
-        "risk": "中",
-        "description": "同一人员、同一项目、同一发放日期、同一金额出现多笔记录。",
-        "advice": "核对是否重复申报、重复发放，或是否属于分笔补发、合并发放等合理情形。",
-        "sql": """WITH flagged AS (
-    SELECT *,
-           COUNT(*) OVER (PARTITION BY person_id, project, pay_date, amount) AS group_count
-    FROM benefit_payment_details
-)
-SELECT payment_id, person_id, name, village, project, amount, pay_date,
-       bank_account, approver, group_count
-FROM flagged
-WHERE group_count > 1
-ORDER BY person_id, pay_date, payment_id""",
-    },
-    {
-        "id": "R3",
-        "name": "多人共用银行账号",
-        "risk": "中",
-        "description": "同一银行账号被多个不同人员使用。",
-        "advice": "核对账户实际控制人、家庭关系、代领授权等；家庭成员共用账户可能属于正常情形，这是需要人工排除的弱信号。",
-        "sql": """WITH flagged AS (
-    SELECT *,
-           COUNT(DISTINCT person_id) OVER (PARTITION BY bank_account) AS account_person_count
-    FROM benefit_payment_details
-)
-SELECT payment_id, person_id, name, village, project, amount, pay_date,
-       bank_account, approver, account_person_count
-FROM flagged
-WHERE account_person_count > 1
-ORDER BY bank_account, person_id, pay_date""",
-    },
-]
-
-
-def run_rules() -> dict[str, pd.DataFrame]:
+def run_rules(rules: list[dict[str, Any]] | None = None) -> dict[str, pd.DataFrame]:
+    """Execute currently enabled (or explicitly passed) rules against read-only DuckDB."""
+    if rules is None:
+        rules = load_rules(enabled_only=True)
     con = duckdb.connect(str(DB_PATH), read_only=True)
     try:
-        out = {}
-        for rule in RULES:
+        out: dict[str, pd.DataFrame] = {}
+        for rule in rules:
+            validate_sql(rule["sql"])
             out[rule["id"]] = con.execute(rule["sql"]).fetchdf()
         return out
     finally:
@@ -142,9 +97,11 @@ def _sample_rows(df: pd.DataFrame, n: int = 3) -> str:
     return "\n".join(lines)
 
 
-def deterministic_brief(results: dict[str, pd.DataFrame]) -> str:
-    lines = ["### 规则筛查结果与核查提示（离线模板，未调用大模型）", ""]
-    for rule in RULES:
+def deterministic_brief(results: dict[str, pd.DataFrame], rules: list[dict[str, Any]] | None = None) -> str:
+    if rules is None:
+        rules = load_rules(enabled_only=True)
+    lines = ["### 规则筛查结果与核查提示（标准提示，未调用模型）", ""]
+    for rule in rules:
         df = results.get(rule["id"], pd.DataFrame())
         stats = rule_stats(df)
         if df.empty:
@@ -160,12 +117,14 @@ def deterministic_brief(results: dict[str, pd.DataFrame]) -> str:
     return "\n".join(lines)
 
 
-def llm_brief(results: dict[str, pd.DataFrame], llm: LLMClient | None) -> dict[str, Any]:
-    deterministic = deterministic_brief(results)
+def llm_brief(results: dict[str, pd.DataFrame], llm: LLMClient | None, rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if rules is None:
+        rules = load_rules(enabled_only=True)
+    deterministic = deterministic_brief(results, rules)
     if not llm or llm.provider == "offline":
         return {"text": deterministic, "used_llm": False, "warning": "当前使用标准核查提示，未调用模型。"}
     parts = []
-    for rule in RULES:
+    for rule in rules:
         df = results.get(rule["id"], pd.DataFrame())
         stats = rule_stats(df)
         parts.append(
@@ -175,10 +134,10 @@ def llm_brief(results: dict[str, pd.DataFrame], llm: LLMClient | None) -> dict[s
             + (f"，金额合计约 {stats['amount_sum']} 元" if "amount_sum" in stats else "")
             + "。"
         )
-    prompt = """你是纪检监察数据分析辅助助手。根据下面的规则命中统计，写一份不超过 250 字的中文“线索核查提示”。
+    prompt = f"""你是纪检监察数据分析辅助助手。根据下面的规则命中统计，写一份不超过 250 字的中文“线索核查提示”。
 要求：
 1. 只使用给出的统计数字，不要编造事实、人员或金额；不要逐条列出样本；
-2. 按三条规则分点，每点写“命中数量 + 一句核查方向”；
+2. 按下面 {len(rules)} 条启用规则逐条分点，每条写“命中数量 + 一句核查方向”；
 3. 不要作“违纪违法”定性；最后提醒“异常不等于违纪，需人工核实”；
 4. 直接输出正文，不要重复题目，不要输出表格。"""
     try:
