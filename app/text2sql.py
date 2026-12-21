@@ -12,6 +12,7 @@ import pandas as pd
 import sqlglot
 from sqlglot import exp
 
+from .live_schema import build_live_schema_text
 from .llm import LLMClient, LLMUnavailable
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,32 +129,6 @@ LIMIT 20""",
     },
 ]
 
-SCHEMA_TEXT = """可查询的表（DuckDB）：
-1. procurement_projects：公开政府采购项目
-   （适用范围：仅覆盖文宣/文旅行业信息化采购，不代表全部政府采购，不能回答“全国全部采购”的问题）
-   - id (TEXT), title (TEXT), url (TEXT), industry (TEXT), province (TEXT), phase (TEXT)
-   - budget_wan (DOUBLE，万元), agency (TEXT), agent (TEXT), date (DATE)
-   - is_it (BOOLEAN), it_type (TEXT), is_ministry (BOOLEAN), winner (TEXT)
-2. persons：人员信息
-   - person_id, name, id_card_masked, village, phone_masked, status（正常/死亡）, death_date (DATE), bank_account
-3. benefit_payments：惠民补贴发放记录
-   - payment_id, person_id, project, amount (DOUBLE，元), pay_date (DATE), bank_account, approver
-4. benefit_payment_details：视图 = benefit_payments + name, village, status, death_date
-5. regulation_documents：法规内容主库（管理台“内容维护”维护）
-   - doc_id (TEXT), title (TEXT), short_title (TEXT), source_url (TEXT), note (TEXT), status (TEXT), version (INTEGER), updated_at (TIMESTAMP), updated_by (TEXT)
-6. regulation_articles：法规条文主记录
-   - article_id (BIGINT), doc_id (TEXT), article_no (TEXT), article_index (INTEGER), text (TEXT), status (TEXT), version (INTEGER), updated_at (TIMESTAMP), updated_by (TEXT)
-7. regulation_change_log：法规内容变更记录（初始化导入 + 管理台维护）
-   - change_id, record_type, doc_id, article_id, article_no, action, before_json, after_json, reason, operator, created_at
-8. regulation_content_updates：法规内容变更视图（法条级；来自 regulation_change_log）
-   - change_id, created_at (TIMESTAMP), action（新增法条/修改法条/停用法条/恢复法条/回滚法条）, doc_id, short_title, article_id, article_no, reason, operator, article_text, before_text, article_status
-
-要求：
-- 只生成一条 DuckDB SELECT（可以带 WITH），不要生成任何写入/DDL/文件函数。
-- 金额单位注意：procurement_projects.budget_wan 是万元；benefit_payments.amount 是元。
-- 尽量给聚合结果一个清晰别名；排序时考虑 NULL。
-- 只输出 SQL 本体，不要 Markdown 代码围栏，不要解释。"""
-
 FORBIDDEN_FUNCS = {
     "read_csv", "read_csv_auto", "read_parquet", "read_json", "read_json_auto", "read_text",
     "read_blob", "glob", "httpfs", "parquet_scan", "csv_scan", "query", "query_table",
@@ -257,10 +232,14 @@ def _source_note(sql: str) -> str:
         sources.append("补贴发放数据（预置）")
     if "vehicle_usage" in sql:
         sources.append("公务用车使用记录（180 条）")
-    if "regulation_" in sql:
+    if "regulation_content_updates" in sql:
         sources.append("法规内容变更记录（初始化导入不计入新增法条）")
+    elif "regulation_" in sql:
+        sources.append("法规内容数据")
+    if "data_dictionary" in sql:
+        sources.append("数据字典")
     if not sources:
-        return "未识别到数据来源，请检查 SQL。"
+        return "来自当前工作区数据（全库实时结构）。"
     return ("使用了" if len(sources) == 1 else "同时使用了") + "、".join(sources) + "。"
 
 
@@ -272,8 +251,10 @@ def ask(question: str, llm: LLMClient | None = None, max_rows: int = 200, prefer
         "df": None,
         "method": None,
         "warning": None,
+        "warning_detail": None,
         "source_note": None,
         "error": None,
+        "error_detail": None,
     }
     if not question:
         result["error"] = "请输入问题。"
@@ -281,7 +262,7 @@ def ask(question: str, llm: LLMClient | None = None, max_rows: int = 200, prefer
 
     ex = match_example(question)
 
-    # 已收录的问题优先走预置查询；自由探索可在高级 SQL 模式下进行。
+    # 已收录的问题优先走预置查询；自由探索可在全库实时 SQL 模式下进行。
     if ex and not prefer_llm:
         try:
             df = execute_sql(ex["sql"], max_rows=max_rows)
@@ -290,20 +271,34 @@ def ask(question: str, llm: LLMClient | None = None, max_rows: int = 200, prefer
                 "df": df,
                 "method": "curated_example",
                 "source_note": _source_note(ex["sql"]),
-                "warning": "已使用预置查询；如需自由探索，可选择“高级 SQL（实验）”。",
+                "warning": "已使用预置查询；如需跨表自由探索，可选择“全库实时 SQL（实验）”。",
             })
             return result
         except Exception as exc:
             result["warning"] = f"预置查询执行失败：{exc}；将尝试生成查询。"
 
-    # 大模型生成（可用时）；自定义问题也走这里
+    # 大模型生成（可用时）；自定义问题也走这里。
+    # 表结构在每次请求时从当前 DuckDB 实时读取（全部表/视图 + 同名关联字段），不保存手工 schema。
     if llm and llm.provider != "offline":
+        try:
+            live_schema_text = build_live_schema_text()
+        except Exception as exc:
+            result["error"] = "读取当前数据库结构失败，请稍后重试或联系管理员。"
+            result["error_detail"] = str(exc)
+            return result
         messages = [
-            {"role": "system", "content": "你是严谨的 DuckDB SQL 助手。只输出一条 SELECT 查询，不要解释。"},
+            {
+                "role": "system",
+                "content": (
+                    "你是严谨的 DuckDB SQL 助手。你会收到当前数据库实时读取的全部表、视图结构，"
+                    "以及可参考的同名字段关联提示。请根据问题选择必要的表；需要跨表时使用显式 JOIN。"
+                    "只输出一条 SELECT 查询，不要解释。"
+                ),
+            },
             {
                 "role": "user",
                 "content": (
-                    f"{SCHEMA_TEXT}\n\n参考示例：\n{FEWSHOT}\n\n"
+                    f"{live_schema_text}\n\n参考示例：\n{FEWSHOT}\n\n"
                     f"请回答上面的新问题，只输出一条 SQL（不要解释、不要 Markdown 代码围栏）：\n"
                     f"问题：{question}\nSQL："
                 ),
@@ -331,7 +326,8 @@ def ask(question: str, llm: LLMClient | None = None, max_rows: int = 200, prefer
             })
             return result
         except Exception as exc:
-            result["error"] = f"预置查询执行失败：{exc}"
+            result["error"] = "预置查询暂时无法执行，请稍后重试或联系管理员。"
+            result["error_detail"] = str(exc)
 
     result["error"] = result["error"] or "暂时无法回答这个问题，请换一种问法，或选择页面上的常用问题。"
     return result

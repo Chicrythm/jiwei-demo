@@ -1,4 +1,4 @@
-"""数据问答服务：指标口径查询（首选）→ 常用问题 → 高级 SQL（实验）的统一入口。"""
+"""数据问答服务：指标口径查询（首选）→ 常用问题 → 全库实时 SQL（实验）的统一入口。"""
 from __future__ import annotations
 
 from typing import Any
@@ -76,24 +76,33 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
             result["error"] = "预置查询暂时无法执行，请稍后重试或联系管理员。"
             result["error_detail"] = str(exc)
             return result
-    if row_level and engine in ("auto", "semantic"):
+    if row_level and engine == "semantic":
         result["error"] = (
             "这个问题需要明细或记录级查询，当前常用问题中没有匹配项。"
-            "请换一种问法，或选择“高级 SQL（实验）”。"
+            "请换一种问法，或选择“全库实时 SQL（实验）”。"
         )
         return result
 
-    # 领域守卫：法规内容不属于补贴/采购/公车语义领域，避免模型把问题强行映射成无关统计。
-    if ex is None and engine != "free" and is_pure_regulation_question(question):
-        result["error"] = (
-            "这个问题属于法规内容，不能按补贴、采购或公务用车指标统计。"
-            "请在“法规检索”中查询法规全文；如需查“最近新增/修改的法规条文”，请使用“常用问题”。"
-            "如需自由探索，可选择“高级 SQL（实验）”。"
-        )
-        return result
-
+    # 领域守卫：法规内容不走指标口径，避免被强行映射成补贴/采购统计；
+    # 但“智能问答”允许直接回退到全库实时 SQL（当前实时读取 regulation_* 等全部表）。
+    skip_semantic = False
     semantic_error = None
-    if engine in ("auto", "semantic") and llm and llm.provider != "offline":
+    if row_level and engine == "auto":
+        skip_semantic = True
+        semantic_error = "该问题属于明细/记录级查询，未使用指标口径查询。"
+    if ex is None and is_pure_regulation_question(question):
+        if engine == "semantic":
+            result["error"] = (
+                "这个问题属于法规内容，不能按补贴、采购或公务用车指标统计。"
+                "请在“法规检索”中查询法规全文；如需查“最近新增/修改的法规条文”，请使用“常用问题”。"
+                "如需自由探索，可选择“全库实时 SQL（实验）”。"
+            )
+            return result
+        if engine == "auto":
+            skip_semantic = True
+            semantic_error = "该问题涉及法规内容或跨表查询，未使用指标口径查询。"
+
+    if not skip_semantic and engine in ("auto", "semantic") and llm and llm.provider != "offline":
         sem = query_semantic(question, llm, load_layer(), max_retries=max_retries)
         if sem.get("error") is None and sem.get("df") is not None:
             sql = sem["sql"]
@@ -137,7 +146,7 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
         free = ask_sql(question, llm=llm, prefer_llm=True)
         if free.get("df") is not None:
             method = "curated_example" if free.get("method") == "curated_example" else "free_sql_llm"
-            warning = "已使用高级 SQL 返回结果，请核对数据来源与口径。" if method == "free_sql_llm" else None
+            warning = "已使用全库实时 SQL 返回结果，请核对数据来源与口径。" if method == "free_sql_llm" else None
             result.update({
                 "sql": free.get("sql"),
                 "df": free.get("df"),
@@ -151,6 +160,8 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
 
     if engine == "curated":
         result["error"] = "常用问题中没有匹配项。请尝试其他问法，或选择“智能问答”。"
+    elif engine == "free" and (llm is None or llm.provider == "offline"):
+        result["error"] = "当前为离线模式，无法进行全库实时 SQL 查询。请切换模型服务，或选择“常用问题”。"
     else:
         result["error"] = "这次未能完成查询。请换一种问法、尝试常用问题，或稍后重试。"
         result["error_detail"] = semantic_error

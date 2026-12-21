@@ -27,6 +27,7 @@ from app.docgen import export_docx, generate_report, load_clues  # noqa: E402
 from app.docgen_structured import generate_structured_report  # noqa: E402
 from app.ingest import ingest_vehicle_usage, profile_vehicle_usage, vehicle_table_exists, vehicle_validation  # noqa: E402
 from app.llm import DEEPSEEK_API_KEY, LLMClient, probe_connection  # noqa: E402
+from app.live_schema import load_live_schema  # noqa: E402
 from app.p2_service import ask_p2, recommended_engine  # noqa: E402
 from app.rag import RegulationIndex, answer_question  # noqa: E402
 from app.regulation_admin import (  # noqa: E402
@@ -518,7 +519,7 @@ def go_vehicle_query() -> None:
     st.session_state["nav"] = "数据问答"
 
 
-SYSTEM_VERSION = "V2.2"
+SYSTEM_VERSION = "V2.3"
 PROVIDER_LABELS = {"ollama": "本地 Ollama", "deepseek": "DeepSeek API", "offline": "离线模式"}
 
 
@@ -915,7 +916,7 @@ elif nav == "数据问答":
         "auto": "智能问答（推荐）",
         "semantic": "按指标口径查询",
         "curated": "常用问题（固定查询）",
-        "free": "高级 SQL（实验）",
+        "free": "全库实时 SQL（实验）",
     }
     default_engine = recommended_engine(llm)
     engine_keys = list(engine_options)
@@ -927,15 +928,43 @@ elif nav == "数据问答":
         key="p2_engine",
     )
     st.caption(
-        "支持补贴发放、政府采购、公务用车等数据查询；也可问“最近新增的法规条文”“最近修改的法规条文”。"
-        "法规全文检索请使用“法规检索”，法规维护请使用“内容管理”。"
+        "支持补贴发放、政府采购、公务用车、法规等全部工作区数据；跨表关联或未登记的指标，推荐选“全库实时 SQL（实验）”，"
+        "模型会在实时读取的全部表结构上生成只读 SQL。法规全文检索请使用“法规检索”，法规维护请使用“内容管理”。"
     )
     with st.expander("查询说明", expanded=False):
         st.markdown(
-            "- 系统只查询当前工作区已接入的数据，不会直接生成数据。\n"
-            "- 系统会按已配置的指标口径理解问题；无法准确理解时，会尝试匹配常用问题。\n"
-            "- 需要更自由的分析时，可选择“高级 SQL（实验）”；查询结果请结合数据来源人工核对。"
+            "- 系统查询当前工作区的真实数据，不会直接生成数据；数据来源随结果展示。\n"
+            "- “指标口径”适合已登记的统计问题；“常用问题”使用预置查询；其他问题会自动/手动进入“全库实时 SQL（实验）”。\n"
+            "- **全库实时 SQL**：每次生成前实时读取 DuckDB 中当前全部表、视图和同名字段关联，由模型写只读 SQL；新加的表/字段不需要改代码或保存 schema 映射。\n"
+            "- 模型只看到表结构、字段类型和少量说明，不接收整表数据；查询仍经只读连接、AST 校验与行数限制，结果需人工核对。"
         )
+    try:
+        _live_meta = load_live_schema()
+    except Exception as exc:
+        _live_meta = None
+        st.caption("当前数据库结构暂未读取成功；查询时会再试。")
+    if _live_meta:
+        with st.expander(f"当前可查询的全部表（实时读取 · {_live_meta['table_count']} 个对象）", expanded=False):
+            st.caption(f"结构读取时间：{_live_meta['generated_at']}。每次查询前实时读取，不使用手工保存的数据库映射。")
+            _schema_rows = []
+            for _t in _live_meta["tables"]:
+                _schema_rows.append({
+                    "表 / 视图": _t["name"],
+                    "类型": "视图" if _t["kind"] == "VIEW" else "表",
+                    "记录数": _t.get("row_count") if _t.get("row_count", -1) >= 0 else "—",
+                    "字段数": len(_t["columns"]),
+                    "字段": "、".join(c["name"] for c in _t["columns"]),
+                    "说明": _t["description"] or "—",
+                })
+            st.dataframe(pd.DataFrame(_schema_rows), width="stretch", hide_index=True)
+            if _live_meta["relationships"]:
+                st.markdown("**自动发现的同名字段关联（供跨表 SQL 参考）**")
+                for _rel in _live_meta["relationships"]:
+                    _refs = []
+                    for _ref in _rel["refs"]:
+                        _refs.append(f"`{_ref['ref']}`" + ("（唯一）" if _ref.get("unique") else "（多行）"))
+                    st.markdown(f"- `{_rel['column']}`：" + "、".join(_refs))
+                st.caption("由当前结构和字段唯一性实时推断，不一定是数据库外键；JOIN 前请确认粒度，避免一对多造成重复计数。")
     if st.button("开始查询", type="primary", key="p2_run"):
         with loading_state("正在理解问题并查询数据…", "请稍候，完成后会显示结果与数据来源。"):
             res = ask_p2(question, llm=llm, engine=engine)
@@ -943,7 +972,7 @@ elif nav == "数据问答":
         label_map = {
             "semantic_llm": "按指标口径查询",
             "curated_example": "常用问题",
-            "free_sql_llm": "高级 SQL（实验）",
+            "free_sql_llm": "全库实时 SQL（实验）",
             "llm": "模型生成查询",
         }
         log_activity(
@@ -968,7 +997,7 @@ elif nav == "数据问答":
             method_labels = {
                 "semantic_llm": "按指标口径查询",
                 "curated_example": "常用问题",
-                "free_sql_llm": "高级 SQL（实验）",
+                "free_sql_llm": "全库实时 SQL（实验）",
                 "llm": "模型生成查询",
             }
             label = method_labels.get(method, method or "查询")
@@ -1782,7 +1811,9 @@ elif nav == "使用帮助":
         "- **右上角“更多”菜单能做什么**：重新加载本页、使用帮助、下载用户使用手册（PDF）。\n"
         "- **需要录屏时怎么办**：系统不内置录屏入口，请使用操作系统自带录屏工具（macOS 可用 Shift+Command+5 或 QuickTime Player）。\n"
         "- **页面上的绿色或红色提示是什么意思**：绿色表示操作成功；红色表示未完成，下方会说明原因和建议，管理员可展开“查看技术详情”排查。\n"
-        "- **如何确认模型接口正常**：进入“模型服务”，点击“测试当前模型连接”；成功会显示“接口连接成功”和响应耗时，失败会给出原因建议。"
+        "- **如何确认模型接口正常**：进入“模型服务”，点击“测试当前模型连接”；成功会显示“接口连接成功”和响应耗时，失败会给出原因建议。\n"
+        "- **如何按全部表实时生成 SQL**：在“数据问答”的查询方式中选择“全库实时 SQL（实验）”；系统每次查询前实时读取当前全部表/视图结构和同名字段关联，无需保存表结构映射。\n"
+        "- **新增数据表后要手工登记结构吗**：全库实时 SQL 会自动读取新表；但若想把新表纳入“指标口径”或“常用问题”，仍需按数据接入流程登记与测试。"
     )
     st.caption("管理员可查阅项目 documents/技术方案与架构设计.md，了解系统架构、模型与数据接口及部署要求。")
 
