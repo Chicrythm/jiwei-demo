@@ -97,6 +97,35 @@ GROUP BY person_id, name, project, pay_date, amount
 HAVING COUNT(*) > 1
 ORDER BY duplicate_count DESC""",
     },
+    {
+        "question": "最近新增的法规条文",
+        "aliases": ["最近新增的法规有什么", "最近新增的法规有哪些", "最近新增法条", "最新新增的法规条文", "最近新增加了哪些法条"],
+        "sql": """SELECT created_at AS "时间",
+       short_title AS "法规",
+       article_no AS "条号",
+       article_text AS "条文内容",
+       reason AS "变更说明",
+       operator AS "操作人"
+FROM regulation_content_updates
+WHERE action = '新增法条'
+ORDER BY change_id DESC
+LIMIT 20""",
+    },
+    {
+        "question": "最近修改的法规条文",
+        "aliases": ["最近修改的法规有什么", "最近修改了哪些法条", "最近修订的法规条文", "最近改动的法规条文"],
+        "sql": """SELECT created_at AS "时间",
+       short_title AS "法规",
+       article_no AS "条号",
+       before_text AS "原条文",
+       article_text AS "修改后条文",
+       reason AS "变更说明",
+       operator AS "操作人"
+FROM regulation_content_updates
+WHERE action = '修改法条'
+ORDER BY change_id DESC
+LIMIT 20""",
+    },
 ]
 
 SCHEMA_TEXT = """可查询的表（DuckDB）：
@@ -110,6 +139,14 @@ SCHEMA_TEXT = """可查询的表（DuckDB）：
 3. benefit_payments：合成惠民补贴发放记录
    - payment_id, person_id, project, amount (DOUBLE，元), pay_date (DATE), bank_account, approver
 4. benefit_payment_details：视图 = benefit_payments + name, village, status, death_date
+5. regulation_documents：法规内容主库（管理台“内容维护”维护）
+   - doc_id (TEXT), title (TEXT), short_title (TEXT), source_url (TEXT), note (TEXT), status (TEXT), version (INTEGER), updated_at (TIMESTAMP), updated_by (TEXT)
+6. regulation_articles：法规条文主记录
+   - article_id (BIGINT), doc_id (TEXT), article_no (TEXT), article_index (INTEGER), text (TEXT), status (TEXT), version (INTEGER), updated_at (TIMESTAMP), updated_by (TEXT)
+7. regulation_change_log：法规内容变更记录（初始化导入 + 管理台维护）
+   - change_id, record_type, doc_id, article_id, article_no, action, before_json, after_json, reason, operator, created_at
+8. regulation_content_updates：法规内容变更视图（法条级；来自 regulation_change_log）
+   - change_id, created_at (TIMESTAMP), action（新增法条/修改法条/停用法条/恢复法条/回滚法条）, doc_id, short_title, article_id, article_no, reason, operator, article_text, before_text, article_status
 
 要求：
 - 只生成一条 DuckDB SELECT（可以带 WITH），不要生成任何写入/DDL/文件函数。
@@ -202,9 +239,11 @@ def match_example(question: str, threshold: float = 0.62) -> dict[str, str] | No
     best = None
     best_score = 0.0
     for ex in EXAMPLES:
-        score = SequenceMatcher(None, q, _norm(ex["question"])).ratio()
-        if score > best_score:
-            best, best_score = ex, score
+        candidates = [ex["question"]] + list(ex.get("aliases", []))
+        for candidate in candidates:
+            score = SequenceMatcher(None, q, _norm(candidate)).ratio()
+            if score > best_score:
+                best, best_score = ex, score
     if best_score >= threshold:
         return best
     return None
@@ -218,6 +257,8 @@ def _source_note(sql: str) -> str:
         sources.append("合成补贴数据（虚构人员与账号，仅用于演示）")
     if "vehicle_usage" in sql:
         sources.append("合成公务用车使用记录（模拟接入，180 条）")
+    if "regulation_" in sql:
+        sources.append("法规内容主库的变更记录（DuckDB；初始化导入不计入新增法条）")
     if not sources:
         return "未识别到数据来源，请检查 SQL。"
     return ("使用了" if len(sources) == 1 else "同时使用了") + "、".join(sources) + "。"

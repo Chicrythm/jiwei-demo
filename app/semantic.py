@@ -167,7 +167,7 @@ VEHICLE_EXAMPLES: list[tuple[str, dict[str, Any]]] = [
 PLAN_RULES = """
 规则（必须遵守）：
 1. 只输出一个 JSON 对象，不要解释、不要 Markdown 代码围栏。
-2. domain 必须是 benefit 或 procurement 之一；metrics 至少选 1 个；dimensions 可以为空数组。
+2. domain 必须来自可用语义层中已声明的 domain（benefit / procurement / vehicle）；metrics 至少选 1 个；dimensions 可以为空数组。
 3. metrics / dimensions / filters 的 key 只能使用语义层中该 domain 下声明的 ID，禁止自造字段或 SQL。
 4. 问“各村 / 各补贴项目 / 各月”时，分别设置 dimensions 为 village / project / month；问“各省 / 各阶段 / 各行业 / 各类型”时，设置 province / phase / industry / it_type。
 5. “死亡后仍领取”使用 deceased_payment_count、deceased_amount 或 deceased_person_count；“笔数/人次”用 payment_count；“人数”用 person_count；“平均”用 avg_amount / avg_budget_wan。
@@ -178,6 +178,7 @@ PLAN_RULES = """
 10. 不确定时选择最接近的已声明指标，不要输出 SQL 或计算表达式。
 11. 如果 filters 已经给出某字段的具体值（如 village=青山村、industry=文化），不要再把同一字段放进 dimensions；只有当问题还明确要求按其他字段分组时才保留 dimensions。
 12. “各 X 的最高/最低/平均……”是在每个 X 分组下的聚合值，不要因为出现“最高”就加 limit/sort；“最高的 N 个 X / 前 N”才是排名，才加 sort + limit。
+13. 若问题明显不属于任何已声明领域（例如法规条文、天气、股票等），不要强行套用无关指标；请输出 {"domain": null, "metrics": [], "dimensions": [], "filters": {}}。
 """
 
 

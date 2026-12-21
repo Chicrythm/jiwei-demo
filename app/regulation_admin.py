@@ -25,6 +25,7 @@ DB_PATH = ROOT / "data" / "processed" / "jiwei_demo.duckdb"
 REG_JSONL = ROOT / "data" / "processed" / "regulations.jsonl"
 REG_META = ROOT / "data" / "processed" / "regulations_meta.json"
 REG_FULLTEXT = ROOT / "data" / "processed" / "regulations_fulltext.txt"
+DATA_DICT = ROOT / "data" / "processed" / "data_dictionary.md"
 
 DOC_ID_RE = re.compile(r"^[a-z][a-z0-9_]{2,49}$")
 ARTICLE_NO_RE = re.compile(r"^第.{1,24}条$")
@@ -87,6 +88,50 @@ def _ensure_tables(con) -> None:
             created_at TIMESTAMP
         )
     """)
+    con.execute("""
+        CREATE OR REPLACE VIEW regulation_content_updates AS
+        SELECT c.change_id,
+               CAST(c.created_at AS TIMESTAMP) AS created_at,
+               c.action,
+               c.doc_id,
+               d.short_title,
+               c.article_id,
+               c.article_no,
+               c.reason,
+               c.operator,
+               COALESCE(json_extract_string(c.after_json, '$.text'), '') AS article_text,
+               COALESCE(json_extract_string(c.before_json, '$.text'), '') AS before_text,
+               COALESCE(json_extract_string(c.after_json, '$.status'), '') AS article_status
+        FROM regulation_change_log c
+        LEFT JOIN regulation_documents d ON d.doc_id = c.doc_id
+        WHERE c.record_type = 'article'
+    """)
+
+
+def ensure_regulation_dictionary() -> None:
+    """让 P2 的“数据表与口径说明”也包含法规内容三表与变更视图。"""
+    marker = "## regulation_content_updates（法规内容变更视图）"
+    if not DATA_DICT.exists():
+        return
+    text = DATA_DICT.read_text(encoding="utf-8")
+    if marker in text:
+        return
+    section = (
+        "\n## regulation_documents（法规内容主库）\n"
+        "- `doc_id` 法规编码；`title` 全称；`short_title` 简称；`source_url` 来源；`note` 备注；`file` 原始快照文件\n"
+        "- `status` active/retired；`version` 版本；`sort_order` 展示顺序；`updated_at` 更新时间；`updated_by` 操作人\n\n"
+        "## regulation_articles（法条主记录）\n"
+        "- `article_id` 法条 ID；`doc_id` 法规编码；`article_no` 条号；`article_index` 条序；`text` 条文正文\n"
+        "- `status` active/retired；`version` 版本；`updated_at` 更新时间；`updated_by` 操作人；`UNIQUE(doc_id, article_no)`\n\n"
+        "## regulation_change_log（法规变更记录）\n"
+        "- `change_id` 变更编号；`record_type` system/article/document；`doc_id`；`article_id`；`article_no`\n"
+        "- `action` 初始化法规库/新增法规/新增法条/修改法条/停用法条/恢复法条/回滚法条；`before_json` 旧值；`after_json` 新值；`reason` 变更说明；`operator` 操作人；`created_at` 时间\n\n"
+        "## regulation_content_updates（法规内容变更视图）\n"
+        "- `change_id`；`created_at`；`action`；`doc_id`；`short_title`；`article_id`；`article_no`；`reason`；`operator`\n"
+        "- `article_text` 变更后条文（新增/修改后）；`before_text` 变更前条文；`article_status` 变更后状态\n"
+        "- 说明：视图仅包含管理台维护产生的法条级变更；初始化导入的 827 条不计入“新增法条”。\n"
+    )
+    DATA_DICT.write_text(text.rstrip() + "\n" + section, encoding="utf-8")
 
 
 def _seed_if_empty(con) -> bool:
@@ -252,6 +297,7 @@ def rebuild_regulation_index() -> dict[str, Any]:
             d["quality"] = "DuckDB 内容主库逐条管理；保存自动重建 BM25；原文快照可追溯"
             d["fields"] = ["doc_id", "title", "short_title", "source_url", "article_no", "article_index", "text"]
     save_catalog(catalog)
+    ensure_regulation_dictionary()
     return {"articles": len(records), "documents": len(docs)}
 
 

@@ -12,12 +12,22 @@ CURATED_ONLY_EXAMPLES = {
     "哪些人去世后仍在领取补贴",
     "同一银行账号被多个不同人员使用的账号",
     "同一人同一项目同一天同一金额重复领取的记录",
+    "最近新增的法规条文",
+    "最近修改的法规条文",
 }
 ROW_LEVEL_HINTS = ("哪些人", "列出", "名单", "明细", "记录", "账号", "项目名称", "合同名称")
+LEGAL_TOPIC_HINTS = ("法规", "法条", "条文", "条例", "法律")
+STRUCTURED_TOPIC_HINTS = ("补贴", "采购", "招标", "中标", "预算", "车辆", "公车", "用车", "里程", "车牌", "驾驶员", "低保", "耕地", "发放", "领取")
 
 
 def is_row_level_question(question: str) -> bool:
     return any(hint in (question or "") for hint in ROW_LEVEL_HINTS)
+
+
+def is_pure_regulation_question(question: str) -> bool:
+    """法规内容问题不应被补贴/采购/公车语义层“编”成无关统计。"""
+    q = question or ""
+    return any(h in q for h in LEGAL_TOPIC_HINTS) and not any(h in q for h in STRUCTURED_TOPIC_HINTS)
 
 def recommended_engine(llm: LLMClient) -> str:
     """3B/API 模型默认走语义层；只有 0.5B 的极轻场景默认示例库。"""
@@ -67,6 +77,16 @@ def ask_p2(question: str, llm: LLMClient | None, engine: str = "auto", max_retri
         result["error"] = (
             "语义层只支持聚合/分组问数；该问题需要明细或记录级查询，"
             "当前示例库未收录。请改用“自由 SQL（实验）”或换一个聚合问法。"
+        )
+        return result
+
+    # 领域守卫：法规内容不属于补贴/采购/公车语义领域，避免模型把问题强行映射成无关统计。
+    if ex is None and engine != "free" and is_pure_regulation_question(question):
+        result["error"] = (
+            "“语义问数”只对已登记的聚合领域生成 QueryPlan（惠民补贴、公开采购、公务用车）；"
+            "法规条文属于法规内容/明细查询，不能强行套用这些语义指标。请使用“法规检索”或“内容维护”。"
+            "已收录的受控问法：“最近新增的法规条文”“最近修改的法规条文”；"
+            "如需探索其他问法，请切换“自由 SQL（实验）”。"
         )
         return result
 
