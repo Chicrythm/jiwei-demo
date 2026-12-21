@@ -1,0 +1,49 @@
+version: 1
+domains:
+  vehicle:
+    label: 公务用车（合成数据，模拟接入）
+    table: vehicle_usage
+    description: 模拟接入的公车使用记录；record_id 唯一；is_weekend 为周末布尔标识。
+    metrics:
+      trip_count:
+        label: 用车次数
+        expr: "COUNT(*)"
+        type: integer
+      mileage_total_km:
+        label: 行驶里程合计（公里）
+        expr: "ROUND(SUM(mileage), 1)"
+        type: number
+      avg_mileage_km:
+        label: 平均单次里程（公里）
+        expr: "ROUND(AVG(mileage), 1)"
+        type: number
+      weekend_trip_count:
+        label: 周末用车次数
+        expr: "COUNT(*) FILTER (WHERE is_weekend)"
+        type: integer
+    dimensions:
+      vehicle_id:
+        label: 车辆编号
+        expr: "vehicle_id"
+        type: string
+      purpose:
+        label: 用车用途
+        expr: "purpose"
+        type: string
+      month:
+        label: 月份
+        expr: "strftime('%Y-%m', use_date)"
+        type: string
+    filters:
+      vehicle_id:
+        label: 车辆编号
+        expr: "vehicle_id"
+        type: string
+      purpose:
+        label: 用车用途
+        expr: "purpose"
+        type: string
+      month:
+        label: 月份
+        expr: "strftime('%Y-%m', use_date)"
+        type: string

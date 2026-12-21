@@ -1,0 +1,131 @@
+{
+  "updated_at": "2026-12-18",
+  "datasets": [
+    {
+      "id": "regulations",
+      "name": "党纪法规知识库",
+      "kind": "法规文本",
+      "source": "中国政府网、中国人大网、最高人民检察院等公开页面（快照）",
+      "records": 827,
+      "unit": "条",
+      "sensitivity": "公开",
+      "status": "已上线",
+      "owner": "演示数据组",
+      "updated_at": "2026-12-18",
+      "quality": "7 部法规逐条解析；原文快照可追溯",
+      "fields": [
+        "doc_id",
+        "title",
+        "short_title",
+        "source_url",
+        "article_no",
+        "text"
+      ],
+      "use": "法规检索、引用核对"
+    },
+    {
+      "id": "procurement_projects",
+      "name": "政府采购项目公告",
+      "kind": "公开数据",
+      "source": "中国政府采购网公开公告（ccgp_data.json，上游 MIT 许可聚合）",
+      "records": 369,
+      "unit": "条",
+      "sensitivity": "公开",
+      "status": "已上线",
+      "owner": "演示数据组",
+      "updated_at": "2026-12-18",
+      "quality": "文宣/文旅行业信息化采购；预算覆盖约 78.6%、中标覆盖约 19%；total_count 字段 349 与 projects 369 不一致，系统以 369 为准",
+      "fields": [
+        "id",
+        "title",
+        "industry",
+        "province",
+        "phase",
+        "budget_wan",
+        "agency",
+        "agent",
+        "date",
+        "is_it",
+        "it_type",
+        "is_ministry",
+        "winner"
+      ],
+      "use": "公开采购统计、语义问数"
+    },
+    {
+      "id": "persons",
+      "name": "人员信息（合成）",
+      "kind": "合成数据",
+      "source": "程序生成（虚构）",
+      "records": 320,
+      "unit": "人",
+      "sensitivity": "合成/演示",
+      "status": "已上线",
+      "owner": "演示数据组",
+      "updated_at": "2026-12-18",
+      "quality": "虚构姓名、账号、证件号；无真实主体",
+      "fields": [
+        "person_id",
+        "name",
+        "id_card_masked",
+        "village",
+        "phone_masked",
+        "status",
+        "death_date",
+        "bank_account"
+      ],
+      "use": "补贴关联查询"
+    },
+    {
+      "id": "benefit_payments",
+      "name": "惠民补贴发放记录（合成）",
+      "kind": "合成数据",
+      "source": "程序生成（虚构）",
+      "records": 664,
+      "unit": "笔",
+      "sensitivity": "合成/演示",
+      "status": "已上线",
+      "owner": "演示数据组",
+      "updated_at": "2026-12-18",
+      "quality": "注入死亡后领取、重复发放、共用账号三类异常模式；R3 保留 1 个正常共用账号弱信号",
+      "fields": [
+        "payment_id",
+        "person_id",
+        "project",
+        "amount",
+        "pay_date",
+        "bank_account",
+        "approver"
+      ],
+      "use": "语义问数、线索筛查"
+    },
+    {
+      "id": "vehicle_usage",
+      "name": "公务用车使用记录（合成）",
+      "kind": "合成数据",
+      "source": "模拟接入 CSV（程序生成，虚构）",
+      "records": 180,
+      "unit": "条",
+      "sensitivity": "合成/演示",
+      "status": "已接入",
+      "owner": "演示数据组",
+      "updated_at": "2026-12-18",
+      "quality": "12 个字段；180 条；record_id 唯一；日期 2026-09-01 至 2026-11-30；8 辆车；周末记录 45 条",
+      "fields": [
+        "record_id",
+        "vehicle_id",
+        "plate_no",
+        "use_date",
+        "start_time",
+        "end_time",
+        "purpose",
+        "destination",
+        "mileage",
+        "driver",
+        "approver",
+        "is_weekend"
+      ],
+      "use": "新表接入演示、语义问数（vehicle 领域）"
+    }
+  ]
+}

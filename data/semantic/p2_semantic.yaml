@@ -1,0 +1,134 @@
+version: 1
+name: jiwei_demo_p2
+description: >
+  P2 智能问数语义层。模型只允许从下列指标/维度/筛选字段中选择，输出 QueryPlan JSON；
+  SQL 由程序编译，不信任模型直接写 SQL。数据为公开采购数据 + 合成补贴数据。
+
+domains:
+  benefit:
+    label: 惠民补贴（合成数据）
+    table: benefit_payment_details
+    description: 合成的人员补贴发放明细；death_date 为该人员死亡日期（如已死亡）。
+    metrics:
+      benefit_total_amount:
+        label: 补贴发放总金额（元）
+        expr: "ROUND(SUM(amount), 2)"
+        type: number
+      payment_count:
+        label: 发放笔数
+        expr: "COUNT(*)"
+        type: integer
+      person_count:
+        label: 领取人数
+        expr: "COUNT(DISTINCT person_id)"
+        type: integer
+      deceased_payment_count:
+        label: 死亡后仍领取的发放笔数
+        expr: "COUNT(*) FILTER (WHERE death_date IS NOT NULL AND pay_date > death_date)"
+        type: integer
+      deceased_amount:
+        label: 死亡后仍领取金额（元）
+        expr: "ROUND(SUM(amount) FILTER (WHERE death_date IS NOT NULL AND pay_date > death_date), 2)"
+        type: number
+      deceased_person_count:
+        label: 死亡后仍领取人数
+        expr: "COUNT(DISTINCT person_id) FILTER (WHERE death_date IS NOT NULL AND pay_date > death_date)"
+        type: integer
+      avg_amount:
+        label: 平均每笔发放金额（元）
+        expr: "ROUND(AVG(amount), 2)"
+        type: number
+    dimensions:
+      village:
+        label: 村
+        expr: "village"
+        type: string
+      project:
+        label: 补贴项目
+        expr: "project"
+        type: string
+      month:
+        label: 月份
+        expr: "strftime('%Y-%m', pay_date)"
+        type: string
+    filters:
+      village:
+        label: 村
+        expr: "village"
+        type: string
+      project:
+        label: 补贴项目
+        expr: "project"
+        type: string
+      month:
+        label: 月份
+        expr: "strftime('%Y-%m', pay_date)"
+        type: string
+
+  procurement:
+    label: 政府采购（公开数据：文宣文旅行业信息化采购）
+    table: procurement_projects
+    description: 公开政府采购项目（只覆盖文宣/文旅行业信息化采购，不等于全部政府采购）。
+    metrics:
+      project_count:
+        label: 项目数量
+        expr: "COUNT(*)"
+        type: integer
+      budget_total_wan:
+        label: 预算总额（万元）
+        expr: "ROUND(SUM(budget_wan), 2)"
+        type: number
+      avg_budget_wan:
+        label: 平均预算（万元）
+        expr: "ROUND(AVG(budget_wan), 2)"
+        type: number
+      min_budget_wan:
+        label: 最低预算（万元）
+        expr: "ROUND(MIN(budget_wan), 2)"
+        type: number
+      max_budget_wan:
+        label: 最高预算（万元）
+        expr: "ROUND(MAX(budget_wan), 2)"
+        type: number
+    dimensions:
+      province:
+        label: 省份
+        expr: "province"
+        type: string
+      phase:
+        label: 采购阶段
+        expr: "phase"
+        type: string
+      industry:
+        label: 行业
+        expr: "industry"
+        type: string
+      it_type:
+        label: 信息化类型
+        expr: "it_type"
+        type: string
+      month:
+        label: 月份
+        expr: "strftime('%Y-%m', date)"
+        type: string
+    filters:
+      province:
+        label: 省份
+        expr: "province"
+        type: string
+      phase:
+        label: 采购阶段
+        expr: "phase"
+        type: string
+      industry:
+        label: 行业
+        expr: "industry"
+        type: string
+      it_type:
+        label: 信息化类型
+        expr: "it_type"
+        type: string
+      month:
+        label: 月份
+        expr: "strftime('%Y-%m', date)"
+        type: string

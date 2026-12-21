@@ -1,0 +1,13 @@
+.venv/
+.cache/
+.run/
+.models/
+.ollama/
+.env
+__pycache__/
+*.pyc
+data/processed/*.duckdb
+!data/processed/jiwei_demo.duckdb
+data/processed/*.docx
+
+docs/images/_archive_v12/

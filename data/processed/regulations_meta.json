@@ -1,0 +1,72 @@
+[
+  {
+    "doc_id": "jilv_chufen_tiaoli",
+    "title": "中国共产党纪律处分条例",
+    "short_title": "纪律处分条例",
+    "source_url": "https://www.gov.cn/zhengce/202312/content_6922758.htm",
+    "note": "2023年12月修订",
+    "file": "01_中国共产党纪律处分条例_2023.html",
+    "n_articles": 158,
+    "chars": 23410
+  },
+  {
+    "doc_id": "jiancha_fa",
+    "title": "中华人民共和国监察法",
+    "short_title": "监察法",
+    "source_url": "http://www.npc.gov.cn/c2/c30834/202502/t20250205_442676.html",
+    "note": "中国人大网公开文本",
+    "file": "02_中华人民共和国监察法.html",
+    "n_articles": 78,
+    "chars": 11407
+  },
+  {
+    "doc_id": "jiancha_fa_shishi_tiaoli",
+    "title": "中华人民共和国监察法实施条例",
+    "short_title": "监察法实施条例",
+    "source_url": "https://xianyang.qinfeng.gov.cn/info/1072/69012.htm",
+    "note": "国家监察委员会公告第2号转载页",
+    "file": "03_中华人民共和国监察法实施条例.html",
+    "n_articles": 329,
+    "chars": 56882
+  },
+  {
+    "doc_id": "jiandu_zhiji_gongzuo_guize",
+    "title": "中国共产党纪律检查机关监督执纪工作规则",
+    "short_title": "监督执纪工作规则",
+    "source_url": "https://www.nmgjjjc.gov.cn/single/2023/05/12/23051215110429732732-18050211181392910050.html",
+    "note": "官方媒体转载页",
+    "file": "04_中国共产党纪律检查机关监督执纪工作规则.html",
+    "n_articles": 77,
+    "chars": 12368
+  },
+  {
+    "doc_id": "jianju_konggao_gongzuo_guize",
+    "title": "纪检监察机关处理检举控告工作规则",
+    "short_title": "处理检举控告工作规则",
+    "source_url": "http://zhejiang.12388.gov.cn/pzjg/szjgjgw/m/law-d10.html",
+    "note": "12388 举报网站公开文本",
+    "file": "05_纪检监察机关处理检举控告工作规则.html",
+    "n_articles": 58,
+    "chars": 7294
+  },
+  {
+    "doc_id": "zhengwu_chufen_fa",
+    "title": "中华人民共和国公职人员政务处分法",
+    "short_title": "政务处分法",
+    "source_url": "https://www.spp.gov.cn/spp/fl/202006/t20200620_466985.shtml",
+    "note": "最高人民检察院门户网公开文本",
+    "file": "06_中华人民共和国公职人员政务处分法.html",
+    "n_articles": 68,
+    "chars": 9174
+  },
+  {
+    "doc_id": "jiwei_gongzuo_tiaoli",
+    "title": "中国共产党纪律检查委员会工作条例",
+    "short_title": "纪委工作条例",
+    "source_url": "https://www.gov.cn/zhengce/2022-01/04/content_5666380.htm",
+    "note": "2021年12月发布",
+    "file": "07_中国共产党纪律检查委员会工作条例.html",
+    "n_articles": 59,
+    "chars": 12130
+  }
+]

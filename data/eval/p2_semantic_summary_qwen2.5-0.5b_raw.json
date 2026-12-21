@@ -1,0 +1,20 @@
+{
+  "generated_at": "2026-12-18T16:11:56",
+  "model": "qwen2.5:0.5b",
+  "provider": "ollama",
+  "total": 40,
+  "passed": 24,
+  "exact_rate": 0.6,
+  "gate_80pct": false,
+  "benefit": {
+    "total": 20,
+    "passed": 11,
+    "exact_rate": 0.55
+  },
+  "procurement": {
+    "total": 20,
+    "passed": 13,
+    "exact_rate": 0.65
+  },
+  "elapsed_s": 16.9
+}
