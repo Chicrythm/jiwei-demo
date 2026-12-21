@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import contextmanager
+from html import escape
 from pathlib import Path
 
 import pandas as pd
@@ -47,206 +49,369 @@ st.set_page_config(page_title="纪检监察数据智能辅助管理台", page_ic
 CSS = """
 <style>
 :root {
-  --bocom-blue: #005BAC;
-  --bocom-blue-deep: #00306B;
-  --bocom-blue-bright: #0066CC;
-  --bocom-ink: #102A43;
-  --bocom-muted: #4F6B87;
-  --bocom-line: #D6E4F2;
-  --bocom-soft: #EAF3FC;
-  --bocom-bg: #F3F7FC;
+  --ink: #1d1d1f;
+  --muted: #6e6e73;
+  --subtle: #86868b;
+  --line: #d2d2d7;
+  --hairline: #e8e8ed;
+  --surface: #ffffff;
+  --bg: #f5f5f7;
+  --blue: #0071e3;
+  --blue-ink: #0066cc;
+  --blue-soft: #eaf4ff;
+  --green: #1a7f37;
+  --amber: #9a6700;
+  --red: #c0392b;
 }
 html, body, [class*="css"] {
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 .stApp, [data-testid="stAppViewContainer"] {
-  background:
-    radial-gradient(1100px 520px at 92% -12%, rgba(0,102,204,.10), transparent 60%),
-    radial-gradient(900px 500px at 0% 20%, rgba(0,87,181,.05), transparent 55%),
-    linear-gradient(180deg, #FFFFFF 0%, var(--bocom-bg) 42%, #EDF4FC 100%);
-  color: var(--bocom-ink);
+  background: var(--bg);
+  color: var(--ink);
 }
-[data-testid="stHeader"] { background: transparent; }
-.block-container { padding-top: 1.35rem; padding-bottom: 2rem; max-width: 1460px; }
-h1, h2, h3, h4 {
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  color: #0B2D52;
-  font-weight: 650;
-  letter-spacing: 0;
-}
-a { color: #005BAC; }
-[data-testid="stMarkdownContainer"] a,
-[data-testid="stCaptionContainer"] a,
-.stMarkdown a { color: #005BAC !important; }
+[data-testid="stHeader"] { display: none !important; }
+[data-testid="stToolbar"], [data-testid="stStatusWidget"], footer { display: none !important; }
 .stAppDeployButton, [data-testid="stAppDeployButton"] { display: none !important; }
+.block-container { padding-top: 2.6rem; padding-bottom: 4rem; max-width: 1280px; }
+.stMainBlockContainer { animation: page-in .28s ease both; }
+@keyframes page-in { from { opacity: .35; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+h1, h2, h3, h4 {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  color: var(--ink);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+a { color: var(--blue-ink); }
+[data-testid="stMarkdownContainer"] a, [data-testid="stCaptionContainer"] a, .stMarkdown a { color: var(--blue-ink) !important; text-decoration: none; }
+[data-testid="stMarkdownContainer"] a:hover, .stMarkdown a:hover { text-decoration: underline; }
+.stMarkdown h2 { font-size: 1.72rem; margin-top: 2.05rem; margin-bottom: .7rem; letter-spacing: -.03em; }
+.stMarkdown h3 { font-size: 1.36rem; margin-top: 1.9rem; margin-bottom: .65rem; letter-spacing: -.025em; }
+.stMarkdown h4 { font-size: 1.05rem; margin-top: 1.25rem; }
+.stMarkdown p, .stMarkdown li { color: #3a3a3c; line-height: 1.7; }
+[data-testid="stCaptionContainer"] { color: var(--subtle); }
+[data-testid="stCaptionContainer"] p { font-size: .82rem; color: var(--subtle); }
+label, [data-testid="stWidgetLabel"] { color: #3a3a3c; }
+[data-testid="stWidgetLabel"] p { font-size: .84rem !important; font-weight: 600; color: #3a3a3c !important; }
+.stTooltipIcon button { color: var(--subtle); }
+
+/* Sidebar — frosted, light, roomy */
 [data-testid="stSidebar"] {
-  background: #FFFFFF;
-  border-top: 4px solid var(--bocom-blue);
-  border-right: 1px solid var(--bocom-line);
-  box-shadow: 8px 0 26px rgba(0,47,108,.04);
+  background: rgba(250, 250, 252, .90);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-right: 1px solid var(--hairline);
+  box-shadow: none;
 }
-[data-testid="stSidebar"] .block-container { padding-top: 1.1rem; }
-[data-testid="stSidebar"] label,
-[data-testid="stSidebar"] p,
-[data-testid="stSidebar"] li { color: var(--bocom-ink); }
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] { color: #56718D; }
-.stMarkdown, .stMarkdown p, .stMarkdown li, [data-testid="stMarkdownContainer"] { color: #17324D; }
-[data-testid="stCaptionContainer"] { color: #56718D; }
-label, [data-testid="stWidgetLabel"] { color: #173A5E; }
-input, textarea { color: var(--bocom-ink) !important; }
-[data-baseweb="input"] > div, [data-baseweb="textarea"] > div, [data-baseweb="select"] > div {
-  background: #FFFFFF !important;
-  border-color: #C6D9EE !important;
-  color: var(--bocom-ink) !important;
-}
-[data-baseweb="select"] svg { color: #4B6B8A; }
-.stButton > button {
-  background: #FFFFFF !important;
-  color: #004A99 !important;
-  border: 1px solid #B9D1EB !important;
-  border-radius: 9px !important;
-  font-weight: 600;
-}
-.stButton > button:hover {
-  background: #F0F7FF !important;
-  border-color: #005BAC !important;
-  color: #003B73 !important;
-}
-.stButton > button[kind="primary"] {
-  background: linear-gradient(180deg, #0A62B8 0%, #00509A 100%) !important;
-  color: #FFFFFF !important;
-  border-color: #00509A !important;
-  box-shadow: 0 4px 12px rgba(0,87,181,.20);
-}
-.stButton > button[kind="primary"]:hover {
-  background: linear-gradient(180deg, #0755A2 0%, #003F82 100%) !important;
-  border-color: #003F82 !important;
-  color: #FFFFFF !important;
-}
-.stButton > button * { color: inherit !important; }
-.stButton > button[kind="primary"] * { color: #FFFFFF !important; }
-.stButton > button:not([kind="primary"]) * { color: #004A99 !important; }
-.stDownloadButton > button {
-  background: #FFFFFF !important;
-  color: #004A99 !important;
-  border: 1px solid #B9D1EB !important;
-  border-radius: 9px !important;
-  font-weight: 600;
-}
-.stDownloadButton > button * { color: inherit !important; }
-.stMetricValue, div[data-testid="stMetricValue"] { color: #003B73 !important; }
-div[data-testid="stMetricLabel"] { color: #365A7E !important; }
-.stTabs [data-baseweb="tab"] { color: #365A7E; }
-.stTabs [aria-selected="true"] { color: #004A99 !important; font-weight: 650; }
-details summary { color: #0B3B6E; font-weight: 600; }
-.page-head {
-  position: relative;
-  overflow: hidden;
-  background: linear-gradient(120deg, #002650 0%, #003B7E 45%, #0066CC 100%);
-  color: #FFFFFF;
-  padding: 26px 30px 24px;
-  border-radius: 18px;
-  margin: 0 0 18px;
-  border: 1px solid rgba(255,255,255,.16);
-  box-shadow: 0 12px 30px rgba(0,47,108,.20);
-}
-.page-head::after {
-  content: "";
-  position: absolute;
-  right: -70px;
-  top: -110px;
-  width: 310px;
-  height: 310px;
-  border-radius: 50%;
-  border: 1px solid rgba(255,255,255,.18);
-  box-shadow: 0 0 0 38px rgba(255,255,255,.04), 0 0 0 76px rgba(255,255,255,.03);
-}
-.page-head .kicker { font-size: .72rem; letter-spacing: 2.5px; text-transform: uppercase; color: #BBD7F5; }
-.page-head h1 { color: #FFFFFF !important; font-size: 1.9rem; margin: 8px 0 6px; }
-.page-head p { color: #E6F1FF !important; margin: 0; font-size: .96rem; }
-.badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .76rem; font-weight: 650; border: 1px solid transparent; }
-.badge-red { background: #FDECEC; color: #9B1C1C; border-color: #F3C9C9; }
-.badge-green { background: #E8F6EE; color: #11633D; border-color: #BFE4CE; }
-.badge-blue { background: #E8F2FF; color: #0B4A94; border-color: #BDD5F1; }
-.badge-amber { background: #FFF4D9; color: #794D00; border-color: #F1D79C; }
-.badge-gray { background: #EEF3F8; color: #3F5770; border-color: #D5E1EC; }
-.card {
-  background: #FFFFFF;
-  border: 1px solid var(--bocom-line);
-  border-top: 3px solid var(--bocom-blue);
-  border-radius: 14px;
-  padding: 18px 20px;
-  min-height: 210px;
-  box-shadow: 0 6px 18px rgba(0,47,108,.05);
-}
-.card h3 { margin: 0 0 6px; font-size: 1.08rem; color: #0B2D52; }
-.card p { color: #334E68; font-size: .9rem; line-height: 1.55; margin: 0; }
-.card .module-tag { font-size: .7rem; font-weight: 700; color: var(--bocom-blue); letter-spacing: 1px; }
-.kpi {
-  background: linear-gradient(180deg, #FFFFFF 0%, #F8FBFF 100%);
-  border: 1px solid var(--bocom-line);
-  border-left: 4px solid var(--bocom-blue);
-  border-radius: 14px;
-  padding: 15px 18px;
-  box-shadow: 0 4px 14px rgba(0,47,108,.04);
-}
-.kpi .label { color: #496784; font-size: .78rem; }
-.kpi .value { font-size: 1.55rem; font-weight: 700; color: #003B73; margin: 2px 0; }
-.kpi .note { color: #5E7892; font-size: .72rem; }
-.side-brand { font-size: 1.16rem; color: #002F6C; font-weight: 700; line-height: 1.35; }
-.side-sub { font-size: .72rem; color: #577CA4; letter-spacing: 1.1px; margin-top: 2px; }
+[data-testid="stSidebar"] > div:first-child { background: transparent; }
+[data-testid="stSidebar"] .block-container { padding-top: 1.35rem; padding-left: 1.25rem; padding-right: 1.25rem; }
+[data-testid="stSidebar"] hr { border-color: var(--hairline); margin: 1.1rem 0; }
+[data-testid="stSidebar"] label, [data-testid="stSidebar"] p, [data-testid="stSidebar"] li { color: var(--ink); }
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p { color: var(--subtle); }
+.side-brand { font-size: 1.34rem; color: var(--ink); font-weight: 700; line-height: 1.28; letter-spacing: -.035em; }
+.side-sub { font-size: .72rem; color: var(--subtle); letter-spacing: .035em; margin-top: 5px; }
 .side-chip {
   display: inline-block;
-  margin-top: 9px;
-  padding: 4px 10px;
+  margin-top: 11px;
+  padding: 5px 11px;
   border-radius: 999px;
-  background: #EAF3FF;
-  border: 1px solid #C9DDF2;
-  color: #174B8A;
-  font-size: .72rem;
+  background: #e8e8ed;
+  border: 0;
+  color: #3a3a3c;
+  font-size: .7rem;
   font-weight: 600;
 }
-.context-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
-.context-chip {
-  background: #FFFFFF;
-  border: 1px solid var(--bocom-line);
-  border-radius: 999px;
-  padding: 7px 12px;
-  color: #173A5E;
+.side-status {
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(255,255,255,.82);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  padding: 10px 12px;
+  color: #3a3a3c;
   font-size: .8rem;
-  box-shadow: 0 2px 7px rgba(0,47,108,.04);
+  line-height: 1.45;
 }
-.context-chip b { color: #005BAC; font-weight: 650; }
+.side-status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: 0 0 7px; }
+.side-status.warn .dot { background: #c28a19; }
+.side-status .model { color: var(--subtle); font-size: .73rem; margin-left: auto; }
+
+/* Sidebar navigation as quiet pill list */
+[data-testid="stSidebar"] [data-testid="stRadioGroup"] { gap: 3px !important; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"] {
+  width: 100%;
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 11px;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover { background: #ececef; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] { background: #e6e6ea; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div:first-child { display: none !important; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] p {
+  font-size: .92rem !important;
+  color: #3a3a3c !important;
+  font-weight: 500;
+}
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] [data-testid="stMarkdownContainer"] p { color: var(--ink) !important; font-weight: 650; }
+[data-testid="stSidebar"] [data-testid="stSelectbox"] input { font-weight: 500; }
+
+/* Inputs */
+[data-baseweb="input"] > div, [data-baseweb="textarea"] > div, [data-baseweb="select"] > div {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+  color: var(--ink) !important;
+  border-radius: 12px !important;
+}
+[data-testid="stSelectbox"] .react-aria-ComboBox > div {
+  border-radius: 12px !important;
+  border-color: var(--line) !important;
+  background: var(--surface) !important;
+}
+input, textarea, [data-testid="stTextInputField"] { color: var(--ink) !important; }
+input::placeholder, textarea::placeholder { color: #a1a1a6 !important; }
+[data-testid="stTextInputRootElement"]:focus-within, .react-aria-ComboBox:focus-within > div { border-color: var(--blue) !important; box-shadow: 0 0 0 3px rgba(0,113,227,.12) !important; }
+
+/* Buttons — Apple-like pills */
+.stButton > button, .stDownloadButton > button {
+  border-radius: 980px !important;
+  font-weight: 500 !important;
+  min-height: 2.3rem;
+  padding: .38rem 1.05rem !important;
+  transition: background .16s ease, border-color .16s ease, color .16s ease, transform .1s ease;
+  box-shadow: none !important;
+}
+.stButton > button:active, .stDownloadButton > button:active { transform: scale(.985); }
+.stButton > button[kind="secondary"], .stDownloadButton > button {
+  background: rgba(255,255,255,.86) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--line) !important;
+}
+.stButton > button[kind="secondary"]:hover, .stDownloadButton > button:hover {
+  background: #ffffff !important;
+  border-color: #b8b8bf !important;
+  color: var(--ink) !important;
+}
+.stButton > button[kind="primary"] {
+  background: var(--blue) !important;
+  color: #ffffff !important;
+  border: 1px solid var(--blue) !important;
+}
+.stButton > button[kind="primary"]:hover { background: #0077ed !important; border-color: #0077ed !important; color: #fff !important; }
+.stButton > button * , .stDownloadButton > button * { color: inherit !important; }
+.stButton > button[kind="tertiary"] { background: transparent !important; border: 0 !important; color: var(--blue-ink) !important; padding-left: .5rem !important; padding-right: .5rem !important; }
+.stButton > button[kind="tertiary"] * { color: var(--blue-ink) !important; }
+
+/* Expanders & tabs */
+[data-testid="stExpander"] { border: 1px solid var(--hairline) !important; border-radius: 16px !important; background: var(--surface) !important; overflow: hidden; }
+[data-testid="stExpander"] details { border: 0 !important; background: transparent !important; }
+[data-testid="stExpander"] summary { padding: .72rem 1rem !important; font-weight: 500 !important; }
+[data-testid="stExpander"] summary p { font-size: .9rem !important; font-weight: 600 !important; color: var(--ink) !important; }
+[data-testid="stExpander"] summary:hover { background: #fafafc; }
+[data-testid="stExpanderDetails"] { padding: .2rem 1rem .9rem !important; }
+.stTabs [data-baseweb="tab-list"] { gap: 1.3rem; border-bottom: 1px solid var(--hairline); }
+.stTabs [data-baseweb="tab"] { padding: 0 0 .55rem; color: var(--muted); font-weight: 500; }
+.stTabs [aria-selected="true"] { color: var(--ink) !important; font-weight: 650; }
+.stTabs [data-baseweb="tab-highlight"] { background: var(--blue); height: 2px; }
+
+/* Alerts / metrics / dataframes */
+[data-testid="stAlert"] { border-radius: 16px !important; border: 1px solid var(--hairline) !important; background: var(--surface) !important; }
+[data-testid="stAlertContainer"] { background: transparent !important; border-radius: 14px; }
+[data-testid="stAlertContentInfo"], [data-testid="stAlertContentWarning"], [data-testid="stAlertContentSuccess"] { color: #3a3a3c !important; }
+[data-testid="stMetric"] { background: transparent; border: 0; border-radius: 0; padding: 0; }
+[data-testid="stMetricLabel"] p { color: var(--muted) !important; font-size: .8rem !important; }
+[data-testid="stMetricValue"] { color: var(--ink) !important; font-weight: 650 !important; letter-spacing: -.02em; }
+[data-testid="stDataFrame"] { border: 1px solid var(--hairline) !important; border-radius: 16px !important; overflow: hidden; background: var(--surface); }
+[data-testid="stDataFrame"] * { font-size: .84rem; }
+[data-testid="stCodeBlock"] { border-radius: 14px !important; overflow: hidden; }
+
+/* Page hero — no plaque, just air and typography */
+.page-head {
+  position: relative;
+  overflow: visible;
+  background: transparent;
+  color: var(--ink);
+  padding: 0 0 1.15rem;
+  border-radius: 0;
+  margin: 0 0 1.7rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+.page-head::after { display: none; }
+.page-head .kicker { font-size: .76rem; letter-spacing: .055em; color: var(--blue-ink); font-weight: 650; }
+.page-head h1 { color: var(--ink) !important; font-size: clamp(2.35rem, 3.3vw, 3.25rem); font-weight: 700; letter-spacing: -.04em; line-height: 1.08; margin: .42rem 0 .5rem; }
+.page-head p { color: var(--muted) !important; font-size: 1.02rem; line-height: 1.55; margin: 0; max-width: 780px; }
+
+/* Cards */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-top: 0;
+  border-radius: 22px;
+  padding: 22px 22px 20px;
+  min-height: 195px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.015);
+}
+.card h3 { margin: 0 0 7px; font-size: 1.32rem; color: var(--ink); letter-spacing: -.03em; }
+.card p { color: var(--muted); font-size: .9rem; line-height: 1.65; margin: 0; }
+.card .module-tag { font-size: .72rem; font-weight: 600; color: var(--blue-ink); letter-spacing: .03em; }
+.kpi {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-left: 0;
+  border-radius: 20px;
+  padding: 17px 20px 16px;
+  box-shadow: none;
+}
+.kpi .label { color: var(--muted); font-size: .8rem; }
+.kpi .value { font-size: 2.1rem; font-weight: 650; color: var(--ink); letter-spacing: -.045em; line-height: 1.2; margin: 3px 0 1px; }
+.kpi.compact .value { font-size: 1.5rem; letter-spacing: -.025em; line-height: 1.35; }
+.kpi .note { color: var(--subtle); font-size: .74rem; }
+.context-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.context-chip {
+  background: rgba(255,255,255,.7);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 6px 12px;
+  color: var(--muted);
+  font-size: .78rem;
+  box-shadow: none;
+}
+.context-chip b { color: #3a3a3c; font-weight: 600; }
 .status-panel {
-  background: #FFFFFF;
-  border: 1px solid var(--bocom-line);
-  border-left: 4px solid var(--bocom-blue);
-  border-radius: 12px;
-  padding: 13px 16px;
-  color: #173A5E;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-left: 0;
+  border-radius: 18px;
+  padding: 15px 18px;
+  color: #3a3a3c;
   font-size: .86rem;
-  line-height: 1.7;
+  line-height: 1.65;
 }
-.status-panel b { color: #00306B; }
-.status-line { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px dashed #E3EDF8; }
+.status-panel b { color: var(--ink); }
+.status-line { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid #f0f0f2; }
 .status-line:last-child { border-bottom: 0; }
-.status-line .ok { color: #11633D; font-weight: 650; }
-.status-line .warn { color: #794D00; font-weight: 650; }
+.status-line .ok { color: var(--green); font-weight: 600; }
+.status-line .warn { color: var(--amber); font-weight: 600; }
 .note-box {
-  background: #EAF3FF;
-  border: 1px solid #BFD5EF;
-  border-left: 4px solid var(--bocom-blue);
-  border-radius: 12px;
+  background: rgba(255,255,255,.72);
+  border: 1px solid var(--hairline);
+  border-left: 0;
+  border-radius: 16px;
   padding: 12px 15px;
-  color: #163A5F !important;
+  color: #5b5b60 !important;
   font-size: .83rem;
-  line-height: 1.6;
+  line-height: 1.65;
 }
-.note-box b { color: #0B3766; }
+.note-box b { color: #3a3a3c; }
 .flow { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin: 8px 0 18px; }
-.flow .node { background:#FFFFFF; border:1px solid #C9DDF2; border-radius:10px; padding:9px 12px; font-size:.78rem; color:#173A5E; box-shadow: 0 2px 7px rgba(0,47,108,.04); }
-.flow .arrow { color:#005BAC; font-weight:700; }
-.footer-note { color:#56708A; font-size:.75rem; line-height:1.5; margin-top:12px; }
+.flow .node { background:var(--surface); border:1px solid var(--hairline); border-radius:12px; padding:9px 12px; font-size:.78rem; color:#3a3a3c; box-shadow:none; }
+.flow .arrow { color:var(--blue-ink); font-weight:700; }
+.footer-note { color: var(--subtle); font-size:.76rem; line-height:1.55; margin-top:14px; }
+
+/* Badges — quiet tints */
+.badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:.74rem; font-weight:600; border:0; }
+.badge-red { background:#fdeceb; color:#b42318; }
+.badge-green { background:#eaf6ee; color:#17683a; }
+.badge-blue { background:#eaf4ff; color:#0060c7; }
+.badge-amber { background:#fff4d9; color:#8a5a00; }
+.badge-gray { background:#f0f0f3; color:#5b5b60; }
+
+/* Global top-right menu */
+.st-key-global_more { position: fixed !important; top: 1.13rem !important; right: 2.1rem !important; left: auto !important; width: fit-content !important; min-width: 0 !important; max-width: none !important; z-index: 1000; }
+.st-key-global_more > div { width: auto !important; }
+.st-key-global_more [data-testid="stPopoverButton"] {
+  background: rgba(255,255,255,.78) !important;
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid rgba(0,0,0,.09) !important;
+  border-radius: 999px !important;
+  color: var(--ink) !important;
+  min-height: 2.1rem !important;
+  padding: .28rem .8rem !important;
+  box-shadow: 0 2px 12px rgba(0,0,0,.045);
+  font-size: .82rem !important;
+  font-weight: 500 !important;
+}
+.st-key-global_more [data-testid="stPopoverButton"]:hover { background: #ffffff !important; border-color: rgba(0,0,0,.16) !important; }
+.st-key-global_more [data-testid="stPopoverButton"] * { color: var(--ink) !important; }
+.menu-caption { font-size: .7rem; color: var(--subtle); letter-spacing: .04em; padding: 2px 2px 6px; }
+[data-testid="stPopoverBody"] [data-testid="stButton"] button,
+[data-testid="stPopoverBody"] [data-testid="stDownloadButton"] button {
+  width: 100%;
+  justify-content: flex-start !important;
+  text-align: left;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  color: var(--ink) !important;
+  font-size: .88rem !important;
+  font-weight: 500 !important;
+  padding: .48rem .7rem !important;
+  min-height: 2.1rem !important;
+  box-shadow: none !important;
+}
+[data-testid="stPopoverBody"] [data-testid="stButton"] button:hover,
+[data-testid="stPopoverBody"] [data-testid="stDownloadButton"] button:hover { background: #f5f5f7 !important; }
+[data-testid="stPopoverBody"] button p { text-align: left; }
+[data-testid="stPopoverBody"] [data-testid="stButton"] button > div,
+[data-testid="stPopoverBody"] [data-testid="stDownloadButton"] button > div { justify-content: flex-start !important; width: 100%; }
+[data-testid="stPopoverBody"] { border-radius: 18px !important; overflow: hidden; box-shadow: 0 16px 48px rgba(0,0,0,.14) !important; padding: 8px !important; background: #ffffff !important; }
+
+/* Loading */
+@keyframes loading-spin { to { transform: rotate(360deg); } }
+@keyframes loading-shimmer { 0% { background-position: -420px 0; } 100% { background-position: 420px 0; } }
+.loading-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  padding: 19px 22px;
+  margin: 12px 0;
+}
+.loading-ring {
+  width: 22px; height: 22px; flex: 0 0 22px;
+  border-radius: 50%;
+  border: 2.5px solid #e5e5ea;
+  border-top-color: var(--blue);
+  animation: loading-spin .75s linear infinite;
+  margin-top: 1px;
+}
+.loading-copy { flex: 1; min-width: 0; }
+.loading-title { color: var(--ink); font-size: .9rem; font-weight: 600; margin-bottom: 11px; }
+.loading-sub { color: var(--subtle); font-size: .76rem; margin-top: 9px; }
+.skeleton-line {
+  height: 9px; border-radius: 6px; margin-bottom: 7px;
+  background: linear-gradient(90deg, #f5f5f7 25%, #ececf0 37%, #f5f5f7 63%);
+  background-size: 420px 100%;
+  animation: loading-shimmer 1.45s ease-in-out infinite;
+}
+.skeleton-line.w1 { width: 82%; }
+.skeleton-line.w2 { width: 64%; }
+.skeleton-line.w3 { width: 42%; }
+[data-testid="stSpinner"] {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 14px 18px;
+  color: var(--muted);
+  font-size: .86rem;
+}
+[data-testid="stSpinner"] svg { color: var(--blue); }
+
+/* Responsive */
+@media (max-width: 900px) {
+  .block-container { padding-left: 1.1rem; padding-right: 1.1rem; }
+  .page-head h1 { font-size: 2.2rem; }
+  .st-key-global_more { right: 1rem; top: .8rem; }
+  .card { min-height: 0; }
+}
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -299,7 +464,7 @@ def go_vehicle_query() -> None:
     st.session_state["nav"] = "数据问答"
 
 
-SYSTEM_VERSION = "V2.0"
+SYSTEM_VERSION = "V2.1"
 PROVIDER_LABELS = {"ollama": "本地 Ollama", "deepseek": "DeepSeek API", "offline": "离线模式"}
 
 
@@ -312,7 +477,66 @@ def card(title: str, tag: str, body: str) -> str:
 
 
 def kpi(label: str, value: str, note: str = "") -> str:
-    return f"<div class='kpi'><div class='label'>{label}</div><div class='value'>{value}</div><div class='note'>{note}</div></div>"
+    cls = "kpi compact" if len(str(value)) > 6 else "kpi"
+    return f"<div class='{cls}'><div class='label'>{label}</div><div class='value'>{value}</div><div class='note'>{note}</div></div>"
+
+
+def loading_card_html(title: str, detail: str = "请稍候，完成后会自动显示结果。") -> str:
+    return (
+        "<div class='loading-card' role='status' aria-live='polite'>"
+        "<div class='loading-ring' aria-hidden='true'></div>"
+        "<div class='loading-copy'>"
+        f"<div class='loading-title'>{escape(title)}</div>"
+        "<div class='skeleton-line w1'></div>"
+        "<div class='skeleton-line w2'></div>"
+        "<div class='skeleton-line w3'></div>"
+        f"<div class='loading-sub'>{escape(detail)}</div>"
+        "</div></div>"
+    )
+
+
+@contextmanager
+def loading_state(title: str, detail: str = "请稍候，完成后会自动显示结果。"):
+    """Show a quiet Apple-style skeleton card while a blocking operation runs."""
+    slot = st.empty()
+    slot.markdown(loading_card_html(title, detail), unsafe_allow_html=True)
+    try:
+        yield slot
+    finally:
+        slot.empty()
+
+
+def more_menu() -> None:
+    """Custom, all-Chinese overflow menu replacing Streamlit's developer menu."""
+    rev = st.session_state.setdefault("more_menu_rev", 0)
+
+    def _reload_page() -> None:
+        st.session_state["more_menu_rev"] = rev + 1
+
+    def _open_help() -> None:
+        st.session_state["nav"] = "使用帮助"
+        st.session_state["more_menu_rev"] = rev + 1
+
+    with st.popover(
+        "更多",
+        icon=":material/more_vert:",
+        type="tertiary",
+        help="页面操作与帮助",
+        key=f"global_more_menu_{rev}",
+    ):
+        st.markdown("<div class='menu-caption'>页面操作</div>", unsafe_allow_html=True)
+        st.button("重新加载本页", key="more_reload", use_container_width=True, on_click=_reload_page)
+        st.button("使用帮助", key="more_help", use_container_width=True, on_click=_open_help)
+        manual_pdf = ROOT / "documents" / "用户使用手册.pdf"
+        if manual_pdf.exists():
+            st.download_button(
+                "下载用户使用手册（PDF）",
+                data=manual_pdf.read_bytes(),
+                file_name="用户使用手册.pdf",
+                mime="application/pdf",
+                key="more_manual_pdf",
+                use_container_width=True,
+            )
 
 
 # ----------------------------------------------------------------------------
@@ -340,13 +564,19 @@ with st.sidebar:
     }
     llm = get_llm(mode_map[mode_label])
     if llm.provider == "offline":
-        st.warning("离线模式：使用本地检索、预置查询和标准模板，不调用模型。")
+        st.markdown("<div class='side-status warn'><span class='dot'></span>离线模式</div>", unsafe_allow_html=True)
+        st.caption("不调用模型；本地检索、常用问题和标准模板仍可使用。")
     elif llm.available:
-        st.success(f"当前：{provider_label(llm)} · {llm.model}")
+        st.markdown(
+            f"<div class='side-status ok'><span class='dot'></span><span>已连接 · {escape(provider_label(llm))}</span>"
+            f"<span class='model'>{escape(llm.model)}</span></div>",
+            unsafe_allow_html=True,
+        )
         if "0.5b" in llm.model.lower():
             st.caption("当前为轻量 0.5B 模型：适合基础操作；复杂任务建议使用 3B 或 DeepSeek API。")
     else:
-        st.warning(llm.detail)
+        st.markdown("<div class='side-status warn'><span class='dot'></span>模型不可用</div>", unsafe_allow_html=True)
+        st.caption(llm.detail)
     if DEEPSEEK_API_KEY:
         st.caption("DeepSeek API 已配置，可在上方切换使用。")
 
@@ -361,6 +591,12 @@ with st.sidebar:
     st.divider()
     st.caption("使用提示：系统输出仅供辅助参考，请结合原始材料人工复核。")
     st.caption(f"法规 {counts['docs']} 部 / {counts['regulations']} 条　·　数据资产 {data_catalog_count} 项")
+
+# ----------------------------------------------------------------------------
+# 全局右上角菜单
+# ----------------------------------------------------------------------------
+with st.container(key="global_more"):
+    more_menu()
 
 # ----------------------------------------------------------------------------
 # 总览
@@ -499,7 +735,8 @@ elif nav == "法规检索":
         doc_ids = [doc_id for doc_id, short in index.doc_titles if short == doc_choice]
 
     if st.button("查询法规", type="primary", key="p1_run"):
-        res = answer_question(query, index, llm=llm, k=6, doc_ids=doc_ids)
+        with loading_state("正在检索相关法规…", "请稍候，完成后会显示参考回答和法规原文。"):
+            res = answer_question(query, index, llm=llm, k=6, doc_ids=doc_ids)
         st.session_state.p1_result = res
         log_activity(
             "法规检索",
@@ -575,7 +812,8 @@ elif nav == "数据问答":
             "- 需要更自由的分析时，可选择“高级 SQL（实验）”；查询结果请结合数据来源人工核对。"
         )
     if st.button("开始查询", type="primary", key="p2_run"):
-        res = ask_p2(question, llm=llm, engine=engine)
+        with loading_state("正在理解问题并查询数据…", "请稍候，完成后会显示结果与数据来源。"):
+            res = ask_p2(question, llm=llm, engine=engine)
         st.session_state.p2_result = res
         label_map = {
             "semantic_llm": "按指标口径查询",
@@ -715,11 +953,12 @@ elif nav == "文书起草":
         except Exception as exc:
             st.error(f"法规库暂时不可用：{exc}")
             st.stop()
-        p3_result = (
-            generate_structured_report(case, index, llm)
-            if use_llm_draft
-            else generate_report(case, index, llm=None)
-        )
+        with loading_state("正在起草报告草稿…", "请稍候，完成后会显示报告、内容核验和引用法规。"):
+            p3_result = (
+                generate_structured_report(case, index, llm)
+                if use_llm_draft
+                else generate_report(case, index, llm=None)
+            )
         st.session_state.p3_result = p3_result
         log_activity(
             "文书起草",
@@ -789,7 +1028,8 @@ elif nav == "线索核查":
     results = st.session_state.p4_results
 
     if st.button("重新筛查", key="p4_run"):
-        st.session_state.p4_results = run_rules()
+        with loading_state("正在重新筛查补贴记录…", "请稍候，完成后会显示最新命中明细。"):
+            st.session_state.p4_results = run_rules()
         st.session_state.p4_ai = None
         results = st.session_state.p4_results
         log_activity("线索核查", "执行线索核查", "成功", f"命中 {sum(len(df) for df in results.values())} 条")
@@ -869,7 +1109,8 @@ elif nav == "线索核查":
         st.session_state.p4_ai = None
     ai_label = "生成核查提示（模板）" if llm.provider == "offline" else ("生成核查提示（实验）" if "0.5b" in llm.model.lower() else "生成核查提示")
     if st.button(ai_label, key="p4_ai_run"):
-        ai_result = llm_brief(results, llm)
+        with loading_state("正在整理核查提示…", "请稍候，完成后会显示核查提示。"):
+            ai_result = llm_brief(results, llm)
         st.session_state.p4_ai = ai_result
         log_activity("线索核查", "生成核查提示", "成功", f"方式：{'模型生成' if ai_result.get('used_llm') else '标准模板'}")
     ai = st.session_state.get("p4_ai")
@@ -1000,7 +1241,7 @@ elif nav == "数据资产":
 
         if st.button("重新接入" if exists else "执行接入", type="primary", key="asset_ingest_btn"):
             try:
-                with st.spinner("正在检查数据并写入当前工作区……"):
+                with loading_state("正在检查数据并写入当前工作区…", "请稍候，完成后会显示查询验证结果。"):
                     summary = ingest_vehicle_usage()
                 st.session_state["asset_ingest_result"] = summary
                 st.success("接入完成：公务用车使用记录已写入当前工作区，并更新数据资产目录。")
@@ -1108,7 +1349,8 @@ elif nav == "内容管理":
                     with b1:
                         if st.button("保存并发布修改", type="primary", disabled=not confirm, key=f"cm_edit_save_{aid}"):
                             try:
-                                update_article(aid, new_no, new_text, reason, operator)
+                                with loading_state("正在保存修改并更新内容…"):
+                                    update_article(aid, new_no, new_text, reason, operator)
                             except Exception as exc:
                                 st.error(f"保存失败：{exc}")
                             else:
@@ -1120,7 +1362,8 @@ elif nav == "内容管理":
                         if art["status"] == "active":
                             if st.button("停用该法条", disabled=not confirm, key=f"cm_edit_retire_{aid}"):
                                 try:
-                                    set_article_status(aid, "retired", reason, operator)
+                                    with loading_state("正在停用法条并更新内容…"):
+                                        set_article_status(aid, "retired", reason, operator)
                                 except Exception as exc:
                                     st.error(f"停用失败：{exc}")
                                 else:
@@ -1131,7 +1374,8 @@ elif nav == "内容管理":
                         else:
                             if st.button("恢复该法条", disabled=not confirm, key=f"cm_edit_restore_{aid}"):
                                 try:
-                                    set_article_status(aid, "active", reason, operator)
+                                    with loading_state("正在恢复法条并更新内容…"):
+                                        set_article_status(aid, "active", reason, operator)
                                 except Exception as exc:
                                     st.error(f"恢复失败：{exc}")
                                 else:
@@ -1166,7 +1410,8 @@ elif nav == "内容管理":
             confirm = st.checkbox("我确认新增并立即生效（法规检索与文书起草会使用新内容）", key="cm_add_article_confirm")
             if st.button("新增并发布法条", type="primary", disabled=not confirm, key="cm_add_article_save"):
                 try:
-                    add_article(doc_id, an, at, reason, operator)
+                    with loading_state("正在发布新法条并更新内容…"):
+                        add_article(doc_id, an, at, reason, operator)
                 except Exception as exc:
                     st.error(f"新增失败：{exc}")
                 else:
@@ -1193,7 +1438,8 @@ elif nav == "内容管理":
         confirm = st.checkbox("我确认新增法规并立即生效（将用于法规检索与文书起草）", key="cm_new_doc_confirm")
         if st.button("新增法规并发布", type="primary", disabled=not confirm, key="cm_new_doc_save"):
             try:
-                add_document(nd_id, nd_title, nd_short, nd_url, nd_note, nd_no, nd_text, reason, operator)
+                with loading_state("正在发布新法规并更新内容…"):
+                    add_document(nd_id, nd_title, nd_short, nd_url, nd_note, nd_no, nd_text, reason, operator)
             except Exception as exc:
                 st.error(f"新增法规失败：{exc}")
             else:
@@ -1257,7 +1503,8 @@ elif nav == "内容管理":
                 rconfirm = st.checkbox("我确认回滚：把该法条恢复为这次变更之前的版本", key="cm_rollback_confirm")
                 if st.button("回滚此变更", disabled=not rconfirm, key="cm_rollback_btn"):
                     try:
-                        rollback_change(int(cid), rop)
+                        with loading_state("正在回滚变更并更新内容…"):
+                            rollback_change(int(cid), rop)
                     except Exception as exc:
                         st.error(f"回滚失败：{exc}")
                     else:
@@ -1351,7 +1598,9 @@ elif nav == "使用帮助":
         "- **数据问答查不到结果**：可先尝试“常用问题”，或换一种更具体的问法；法规条文请使用“法规检索”。\n"
         "- **最近新增/修改的法规条文**：请确认已在“内容管理”中发布新增或修改记录，再在“数据问答”中查询。\n"
         "- **如何新增数据表**：进入“数据资产”，在“新增数据表”区域完成质检、接入与查询验证。\n"
-        "- **如何新增/修改法条**：进入“内容管理”，选择“新增法规 / 新增法条 / 修改法条”。"
+        "- **如何新增/修改法条**：进入“内容管理”，选择“新增法规 / 新增法条 / 修改法条”。\n"
+        "- **右上角“更多”菜单能做什么**：重新加载本页、使用帮助、下载用户使用手册（PDF）。\n"
+        "- **需要录屏时怎么办**：系统不内置录屏入口，请使用操作系统自带录屏工具（macOS 可用 Shift+Command+5 或 QuickTime Player）。"
     )
     st.caption("管理员可查阅项目 documents/技术方案与架构设计.md，了解系统架构、模型与数据接口及部署要求。")
 
