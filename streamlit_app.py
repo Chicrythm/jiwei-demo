@@ -23,6 +23,28 @@ if str(ROOT) not in sys.path:
 from app.activity import log_activity, recent_activities  # noqa: E402
 from app.anomaly import deterministic_brief, llm_brief, rule_stats, run_rules  # noqa: E402
 from app.catalog import load_catalog  # noqa: E402
+from app.data_onboarding import (  # noqa: E402
+    INTERNAL_TABLES,
+    SAMPLE_CSV,
+    add_relation,
+    confirm_relation_candidates,
+    create_table_from_dataframe,
+    domain_ids_in_yaml,
+    ensure_onboarding_tables,
+    list_relations,
+    list_semantic_domains,
+    load_sample_csv,
+    normalize_dataframe,
+    profile_dataframe,
+    read_csv_bytes,
+    save_semantic_extension,
+    semantic_config_for_table,
+    semantic_history,
+    set_relation_enabled,
+    suggest_relations,
+    suggest_semantic_draft,
+    validate_semantic_yaml,
+)
 from app.docgen import export_docx, generate_report, load_clues  # noqa: E402
 from app.docgen_structured import generate_structured_report  # noqa: E402
 from app.ingest import ingest_vehicle_usage, profile_vehicle_usage, vehicle_table_exists, vehicle_validation  # noqa: E402
@@ -532,7 +554,7 @@ def go_vehicle_query() -> None:
     st.session_state["nav"] = "数据问答"
 
 
-SYSTEM_VERSION = "V2.4"
+SYSTEM_VERSION = "V2.5"
 PROVIDER_LABELS = {"ollama": "本地 Ollama", "deepseek": "DeepSeek API", "offline": "离线模式"}
 
 
@@ -712,7 +734,7 @@ with st.sidebar:
     st.divider()
     nav = st.radio(
         "功能导航",
-        ["工作台", "法规检索", "数据问答", "文书起草", "线索核查", "规则配置", "数据资产", "内容管理", "模型服务", "使用帮助", "系统信息"],
+        ["工作台", "法规检索", "数据问答", "文书起草", "线索核查", "规则配置", "数据资产", "数据接入", "内容管理", "模型服务", "使用帮助", "系统信息"],
         index=0,
         key="nav",
         label_visibility="visible",
@@ -799,7 +821,7 @@ if nav == "工作台":
             "3. **文书起草**：选择线索记录，生成草稿并核对导出。\n"
             "4. **线索核查**：点击“开始筛查”后查看命中明细与核查提示；筛查前默认不显示结果。\n"
             "5. **规则配置**：查看、启停、新增或修改核查规则，保存后下一次筛查立即生效。\n"
-            "6. **数据资产 / 内容管理**：接入数据表、维护法规内容并查看变更记录。"
+            "6. **数据资产 / 数据接入 / 内容管理**：查看数据目录，接入新表并确认关联、发布语义配置，维护法规内容。"
         )
     with right:
         st.markdown("### 系统状态")
@@ -979,6 +1001,15 @@ elif nav == "数据问答":
                         _refs.append(f"`{_ref['ref']}`" + ("（唯一）" if _ref.get("unique") else "（多行）"))
                     st.markdown(f"- `{_rel['column']}`：" + "、".join(_refs))
                 st.caption("由当前结构和字段唯一性实时推断，不一定是数据库外键；JOIN 前请确认粒度，避免一对多造成重复计数。")
+            if _live_meta.get("confirmed_relations"):
+                st.markdown("**已确认的关联关系（关系注册表，优先使用）**")
+                for _rel in _live_meta["confirmed_relations"]:
+                    _desc = f"；{_rel.get('description')}" if _rel.get("description") else ""
+                    st.markdown(
+                        f"- `{_rel['left_table']}.{_rel['left_column']}` → `{_rel['right_table']}.{_rel['right_column']}`"
+                        f"（{_rel['relation_type']}，已确认{_desc}）"
+                    )
+                st.caption("来自“数据接入 → 关联关系”的管理员确认结果；与自动同名推断冲突时，以已确认关系为准。")
     if st.button("开始查询", type="primary", key="p2_run"):
         with loading_state("正在理解问题并查询数据…", "请稍候，完成后会显示结果与数据来源。"):
             res = ask_p2(question, llm=llm, engine=engine)
@@ -1589,6 +1620,11 @@ elif nav == "数据资产":
         unsafe_allow_html=True,
     )
     st.write("")
+    _asset_go_cols = st.columns([1, 3])
+    with _asset_go_cols[0]:
+        st.button("新增其他数据表 / 配置关系与语义", key="asset_go_onboard", on_click=set_widget, args=("nav", "数据接入"))
+    with _asset_go_cols[1]:
+        st.caption("通用 CSV 接入、关联候选确认与语义草稿发布，请使用“数据接入”页面；本页下方的公务用车接入为内置资产接入流程。")
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -1689,6 +1725,379 @@ elif nav == "数据资产":
         if st.session_state.get("asset_ingest_result"):
             summary = st.session_state["asset_ingest_result"]
             st.caption(f"最近一次接入：{summary.get('metrics', {}).get('rows', '')} 条；重复接入会刷新该数据表，不影响其他数据。")
+
+# ----------------------------------------------------------------------------
+# 数据接入
+# ----------------------------------------------------------------------------
+elif nav == "数据接入":
+    import re as _re
+
+    page_head(
+        "数据服务",
+        "数据接入",
+        "上传新表、确认关联关系、生成并发布语义配置；发布后智能问数下一次查询即可使用。",
+    )
+    if st.session_state.get("ac_flash"):
+        notice("success", "操作成功", st.session_state.pop("ac_flash"), "可继续在“关联关系”确认候选，在“语义配置”发布指标口径。")
+    try:
+        ensure_onboarding_tables()
+    except Exception as exc:
+        notice("error", "数据接入配置不可用", friendly_error_text(exc, "无法初始化数据接入配置，请稍后重试。"), "请刷新页面重试；如仍失败，请联系系统管理员。")
+        technical_detail(exc)
+        st.stop()
+
+    operator = st.text_input("操作人", value=st.session_state.get("ac_operator", "系统管理员"), key="ac_operator")
+    st.caption("流程：① 上传/选择示例 → ② 创建并登记 → ③ 扫描并确认关联 → ④ 生成并发布语义草稿。新表结构自动进入全库实时 Schema，不需要另存结构映射。")
+
+    def _parse_labels(text: str) -> dict[str, str]:
+        labels: dict[str, str] = {}
+        for line in (text or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            for sep in ("=", "＝", ":", "："):
+                if sep in line:
+                    k, v = line.split(sep, 1)
+                    labels[k.strip()] = v.strip()
+                    break
+        return labels
+
+    def _default_table_name(filename: str) -> str:
+        stem = Path(filename or "new_table").stem
+        name = _re.sub(r"[^A-Za-z0-9_]+", "_", stem).strip("_").lower()
+        name = _re.sub(r"_+", "_", name)
+        if not name or not name[0].isalpha():
+            name = "table_" + name
+        name = name[:40]
+        return name if _re.match(r"^[a-z][a-z0-9_]{2,40}$", name) else "new_table"
+
+    if st.session_state.get("ac_next_mode"):
+        st.session_state["ac_mode"] = st.session_state.pop("ac_next_mode")
+    ac_mode = st.radio("接入操作", ["新增数据表", "关联关系", "语义配置"], horizontal=True, key="ac_mode")
+
+    if st.session_state.get("ac_focus_table"):
+        _focus = st.session_state.pop("ac_focus_table")
+        st.session_state["ac_relation_table"] = _focus
+        st.session_state["ac_semantic_table"] = _focus
+        st.session_state["ac_semantic_loaded_table"] = None
+
+    _live_now = load_live_schema()
+    _business_tables = [t["name"] for t in _live_now["tables"] if t["kind"] == "BASE TABLE" and t["name"] not in INTERNAL_TABLES]
+    _cols_by_table = {t["name"]: [c["name"] for c in t["columns"]] for t in _live_now["tables"]}
+
+    # ========================================================================
+    if ac_mode == "新增数据表":
+        notice(
+            "info",
+            "新增数据表（CSV）",
+            "支持 UTF-8 / GBK 的 CSV；第一行为字段名，字段名只允许英文字母、数字、下划线。创建后会写入 DuckDB，并登记数据资产目录与数据字典。",
+            "创建后请继续确认关联关系、生成并发布语义草稿；不发布语义配置也可直接用于“全库实时 SQL（实验）”。",
+        )
+        up1, up2 = st.columns([3, 1])
+        with up1:
+            uploaded = st.file_uploader("上传 CSV 文件", type=["csv"], key="ac_csv", help="最大 20MB；最多 50,000 行、80 个字段")
+        with up2:
+            use_sample = st.checkbox("使用示例 CSV", key="ac_use_sample", help="项目预算执行（6 行）示例，含跨表关联键")
+            if SAMPLE_CSV.exists():
+                st.download_button("下载示例 CSV", data=SAMPLE_CSV.read_bytes(), file_name="project_budget.csv", mime="text/csv", key="ac_sample_dl")
+        ac_encoding = st.selectbox("CSV 编码", ["utf-8-sig", "gbk"], key="ac_encoding")
+        raw = None
+        source_label = ""
+        if uploaded is not None:
+            if uploaded.size > 20 * 1024 * 1024:
+                notice("error", "文件过大", "CSV 不能超过 20MB。", "请拆分后分批接入。")
+            else:
+                raw = uploaded.getvalue()
+                source_label = uploaded.name
+        elif use_sample and SAMPLE_CSV.exists():
+            raw = SAMPLE_CSV.read_bytes()
+            source_label = SAMPLE_CSV.name
+        if raw is None:
+            notice("info", "等待 CSV 文件", "请上传 CSV 文件，或勾选“使用示例 CSV”体验完整接入流程。")
+        else:
+            if use_sample and uploaded is None:
+                for _k, _v in {
+                    "ac_table_name": "project_budget",
+                    "ac_display_name": "项目预算执行",
+                    "ac_desc": "项目预算与执行明细（示例接入）；project_code 对应采购项目 id，owner_person_id 对应负责人。",
+                    "ac_field_labels": "project_code=采购项目编号\nproject_name=项目名称\nbudget_wan=预算（万元）\nbudget_month=预算月份\nowner_person_id=负责人编号\ndept_name=部门\nnote=备注",
+                }.items():
+                    if _k not in st.session_state:
+                        st.session_state[_k] = _v
+            try:
+                _raw_df = read_csv_bytes(raw, ac_encoding)
+            except Exception as exc:
+                notice("error", "CSV 读取失败", friendly_error_text(exc, "CSV 文件无法读取，请检查文件格式与编码。"), "请确认是第一行为字段名的 CSV，或切换 CSV 编码后重试。")
+                technical_detail(exc)
+            else:
+                try:
+                    _clean_df, _norm_notes = normalize_dataframe(_raw_df)
+                except Exception as exc:
+                    notice("error", "字段校验未通过", friendly_error_text(exc, "CSV 字段不符合接入要求。"), "请按提示修改列名或数据后重新上传。")
+                    technical_detail(exc)
+                else:
+                    st.caption(f"文件：{source_label} · {len(_raw_df)} 行 × {len(_raw_df.columns)} 列")
+                    with st.expander("数据预览（前 8 行）", expanded=True):
+                        st.dataframe(_raw_df.head(8), width="stretch", hide_index=True)
+                    for _n in _norm_notes:
+                        st.caption(_n)
+                    st.markdown("**字段质检**")
+                    st.dataframe(pd.DataFrame(profile_dataframe(_clean_df)), width="stretch", hide_index=True)
+                    st.markdown("### 创建数据表")
+                    if "ac_table_name" not in st.session_state:
+                        st.session_state["ac_table_name"] = _default_table_name(source_label)
+                    _tn_col, _dn_col = st.columns(2)
+                    with _tn_col:
+                        ac_table_name = st.text_input("数据表名（英文小写，用于 SQL）", key="ac_table_name", help="3–41 位小写字母/数字/下划线，以字母开头")
+                    with _dn_col:
+                        ac_display_name = st.text_input("中文名称", key="ac_display_name", placeholder="例如：项目预算执行")
+                    ac_desc = st.text_area("表说明（建议写清范围与口径）", key="ac_desc", height=70)
+                    _m1, _m2, _m3 = st.columns(3)
+                    with _m1:
+                        ac_sensitivity = st.selectbox("数据级别", ["内部", "公开"], key="ac_sensitivity")
+                    with _m2:
+                        ac_source = st.text_input("来源", value="数据接入（CSV）", key="ac_source")
+                    with _m3:
+                        ac_use = st.text_input("主要用途", value="数据问答", key="ac_use")
+                    ac_labels_text = st.text_area(
+                        "字段中文名（可选，每行 字段=中文名）", key="ac_field_labels", height=100,
+                        placeholder="dept_name=部门\nbudget_wan=预算（万元）",
+                    )
+                    ac_confirm = st.checkbox("我确认已核对字段、数据级别、来源与使用范围", key="ac_create_confirm")
+                    if st.button("创建数据表并登记", type="primary", disabled=not ac_confirm, key="ac_create_btn"):
+                        try:
+                            with loading_state("正在创建数据表、登记数据资产并更新数据字典…", "请稍候，完成后会进入关联关系确认。"):
+                                _created = create_table_from_dataframe(
+                                    _clean_df, ac_table_name, ac_display_name, ac_desc,
+                                    ac_sensitivity, ac_source, ac_use, operator or "系统管理员",
+                                    _parse_labels(ac_labels_text),
+                                )
+                        except Exception as exc:
+                            notice("error", "数据表未创建", friendly_error_text(exc, "数据表创建没有完成，请检查表名和字段设置。"), "请根据提示修改后重试；数据资产目录不会留下半成品。")
+                            technical_detail(exc)
+                        else:
+                            st.session_state["ac_flash"] = f"已创建数据表 {_created['table_name']}（{_created['rows']} 条），并登记数据资产目录与数据字典。"
+                            st.session_state["ac_focus_table"] = _created["table_name"]
+                            st.session_state["ac_last_created"] = _created["table_name"]
+                            st.session_state["ac_next_mode"] = "关联关系"
+                            st.session_state["ac_relation_suggestions"] = None
+                            st.session_state["ac_semantic_loaded_table"] = None
+                            log_activity("数据接入", "创建数据表", "成功", f"{_created['table_name']} · {_created['rows']} 条")
+                            st.rerun()
+
+    # ========================================================================
+    elif ac_mode == "关联关系":
+        if len(_business_tables) < 2:
+            notice("info", "暂无可配置关联的数据表", "至少需要两张业务数据表。", "请先到“新增数据表”接入一张新表。")
+        else:
+            st.markdown("### 扫描并确认关联关系")
+            st.caption("系统会结合字段名、字段类型、值重叠和唯一性给出候选。候选不会自动生效，必须由管理员确认后才会写入关系注册表并进入全库 SQL 提示。")
+            if "ac_relation_table" not in st.session_state or st.session_state.get("ac_relation_table") not in _business_tables:
+                _fallback = st.session_state.get("ac_last_created")
+                st.session_state["ac_relation_table"] = _fallback if _fallback in _business_tables else _business_tables[0]
+            ac_rel_table = st.selectbox("选择要扫描和配置关联的表", _business_tables, key="ac_relation_table")
+            _sug_state = st.session_state.get("ac_relation_suggestions")
+            if not isinstance(_sug_state, dict) or _sug_state.get("table") != ac_rel_table:
+                _sug_state = None
+            if st.button("扫描候选关联（字段名 + 值重叠）", key="ac_scan_btn"):
+                try:
+                    with loading_state("正在分析字段名、值重叠与唯一性…", "只会生成候选，不会自动保存。"):
+                        _sugs = suggest_relations(ac_rel_table)
+                except Exception as exc:
+                    notice("error", "候选扫描未完成", friendly_error_text(exc, "无法完成关联候选扫描，请稍后重试。"), "可以稍后重试，或在下方手动添加关联关系。")
+                    technical_detail(exc)
+                else:
+                    st.session_state["ac_relation_suggestions"] = {"table": ac_rel_table, "items": _sugs}
+                    # Pre-select only directional/N:1-like candidates; N:M is left for the admin to opt in.
+                    st.session_state["ac_selected_candidates"] = [c["pair_key"] for c in _sugs if c.get("relation_type") != "N:M"]
+                    st.rerun()
+            if _sug_state:
+                _items = _sug_state.get("items") or []
+                if not _items:
+                    notice("info", "未发现自动候选", "没有找到字段名相近且值重叠达到阈值的关联。", "如业务上确实存在关联，可在下方“手动添加关联关系”中指定。")
+                else:
+                    st.markdown("**自动推荐候选（请逐条核对业务含义）**")
+                    st.dataframe(pd.DataFrame([
+                        {
+                            "候选": c["pair_key"], "关联类型": c["relation_type"],
+                            "置信度": f"{c['confidence']:.0%}", "依据": c["evidence"],
+                        } for c in _items
+                    ]), width="stretch", hide_index=True)
+                    _cand_labels = {c["pair_key"]: f"{c['pair_key']}（{c['relation_type']}，{c['confidence']:.0%}）" for c in _items}
+                    _selected = st.multiselect(
+                        "勾选要确认并保存的关联候选（只保存业务上成立的）",
+                        [c["pair_key"] for c in _items],
+                        format_func=lambda x: _cand_labels.get(x, x),
+                        key="ac_selected_candidates",
+                    )
+                    if st.button("确认并保存选中关系", type="primary", key="ac_confirm_rels"):
+                        _chosen = [c for c in _items if c["pair_key"] in set(_selected or [])]
+                        if not _chosen:
+                            notice("warning", "尚未选择候选", "请至少勾选一条关联关系。", "如没有合适的候选，可到下方手动添加。")
+                        else:
+                            try:
+                                with loading_state("正在写入已确认关联并刷新 Schema 提示…"):
+                                    _saved, _skipped = confirm_relation_candidates(_chosen, operator or "系统管理员")
+                            except Exception as exc:
+                                notice("error", "关联未保存", friendly_error_text(exc, "关联关系保存失败，请稍后重试。"), "请刷新页面后重试。")
+                                technical_detail(exc)
+                            else:
+                                if _saved:
+                                    st.session_state["ac_flash"] = f"已确认并保存 {len(_saved)} 条关联关系；下一次全库实时 SQL 会使用已确认关系。"
+                                    st.session_state["ac_relation_suggestions"] = None
+                                    log_activity("数据接入", "确认关联关系", "成功", f"{len(_saved)} 条 · {ac_rel_table}")
+                                    st.rerun()
+                                else:
+                                    notice("warning", "没有新增关联", "选中的关系可能已经存在，未重复保存。", "可在下方已确认关系中查看。")
+                    st.caption("建议只对业务含义明确、值重叠且方向合理的候选做确认；例如“新表负责人编号 → persons.person_id”。")
+
+            st.markdown("### 已确认的关联关系")
+            _rels = list_relations(enabled_only=False)
+            if not _rels:
+                notice("info", "尚无已确认关系", "当前只有自动同名推断可参考；确认候选或手动添加后，会在这里留下已确认关系。", "已确认关系会写入全库 SQL 的 Schema 提示。")
+            else:
+                st.dataframe(pd.DataFrame([
+                    {
+                        "编号": r["relation_id"], "关联": f"{r['left_table']}.{r['left_column']} → {r['right_table']}.{r['right_column']}",
+                        "类型": r["relation_type"], "状态": "启用" if r["enabled"] else "已停用",
+                        "置信度": f"{r['confidence']:.0%}", "来源": r["source"], "版本": f"v{r['version']}",
+                    } for r in _rels
+                ]), width="stretch", hide_index=True)
+                _rel_ids = [r["relation_id"] for r in _rels]
+                _rel_labels = {r["relation_id"]: f"{r['relation_id']} · {r['left_table']}.{r['left_column']} → {r['right_table']}.{r['right_column']}" for r in _rels}
+                _view_rel_id = st.selectbox("查看已确认关系", _rel_ids, format_func=lambda x: _rel_labels.get(x, x), key="ac_view_relation")
+                _view_rel = next(r for r in _rels if r["relation_id"] == _view_rel_id)
+                with st.container(border=True):
+                    st.markdown(f"**{_view_rel['left_table']}.{_view_rel['left_column']} → {_view_rel['right_table']}.{_view_rel['right_column']}**　{_view_rel['relation_type']}　<span class='badge {'badge-green' if _view_rel['enabled'] else 'badge-gray'}'>{'启用中' if _view_rel['enabled'] else '已停用'}</span>", unsafe_allow_html=True)
+                    st.caption(f"来源：{_view_rel['source']}　·　置信度：{_view_rel['confidence']:.0%}　·　版本：v{_view_rel['version']}　·　最近更新：{_view_rel['updated_at']}")
+                    st.markdown(f"**说明**：{_view_rel['description'] or '—'}")
+                    st.caption(f"依据：{_view_rel['evidence'] or '—'}")
+                _rel_toggle_confirm = st.checkbox(
+                    f"我确认{'停用' if _view_rel['enabled'] else '启用'}关联 {_view_rel['relation_id']}",
+                    key=f"ac_rel_toggle_confirm_{_view_rel['relation_id']}_{_view_rel['version']}",
+                )
+                if st.button("停用该关联" if _view_rel["enabled"] else "启用该关联", disabled=not _rel_toggle_confirm, key=f"ac_rel_toggle_{_view_rel['relation_id']}"):
+                    try:
+                        with loading_state("正在更新关联状态并刷新 Schema 提示…"):
+                            set_relation_enabled(_view_rel["relation_id"], not _view_rel["enabled"], operator or "系统管理员")
+                    except Exception as exc:
+                        notice("error", "关联状态未更新", friendly_error_text(exc, "关联状态保存失败，请稍后重试。"), "原状态保持不变。")
+                        technical_detail(exc)
+                    else:
+                        st.session_state["ac_flash"] = f"已{'停用' if _view_rel['enabled'] else '启用'}关联 {_view_rel['relation_id']}；下一次查询自动生效。"
+                        st.rerun()
+
+            with st.expander("手动添加关联关系"):
+                st.caption("用于自动候选没有覆盖的跨名关联或组合键关联；保存后同样进入关系注册表。")
+                _man_left = st.selectbox("左表", _business_tables, key="ac_man_left")
+                _man_lc = st.selectbox("左字段", _cols_by_table.get(_man_left, []), key=f"ac_man_lc_{_man_left}")
+                _man_rt_default = 1 if len(_business_tables) > 1 and _business_tables[0] == _man_left else 0
+                _man_right = st.selectbox("右表", _business_tables, index=_man_rt_default, key="ac_man_right")
+                _man_rc = st.selectbox("右字段", _cols_by_table.get(_man_right, []), key=f"ac_man_rc_{_man_right}")
+                _man_type = st.selectbox("关联类型（左 → 右）", ["自动判断", "1:1", "1:N", "N:1", "N:M"], key="ac_man_type")
+                _man_desc = st.text_input("业务说明（可选）", key="ac_man_desc", placeholder="例如：预算的 project_code 对应采购公告 id")
+                if st.button("保存人工关联", key="ac_man_save"):
+                    try:
+                        with loading_state("正在保存人工关联…"):
+                            _rid = add_relation(
+                                _man_left, _man_lc, _man_right, _man_rc,
+                                None if _man_type == "自动判断" else _man_type,
+                                _man_desc, source="人工确认", confidence=1.0,
+                                evidence="管理员手工确认", operator=operator or "系统管理员",
+                            )
+                    except Exception as exc:
+                        notice("error", "关联未保存", friendly_error_text(exc, "人工关联保存失败，请检查选择或稍后重试。"), "请确认左右表、字段不同且关联关系尚未存在。")
+                        technical_detail(exc)
+                    else:
+                        st.session_state["ac_flash"] = f"已保存人工关联 {_rid}；下一次查询自动生效。"
+                        log_activity("数据接入", "添加关联关系", "成功", f"{_rid} · {_man_left}.{_man_lc}→{_man_right}.{_man_rc}")
+                        st.rerun()
+
+    # ========================================================================
+    elif ac_mode == "语义配置":
+        if not _business_tables:
+            notice("info", "暂无可配置语义的数据表", "请先接入数据表。")
+        else:
+            st.markdown("### 语义配置")
+            st.caption("为数据表生成指标/维度/筛选草稿，校验后发布为扩展语义领域；发布后“按指标口径查询/智能问答”会使用它。基础内置领域不在本页修改。")
+            if "ac_semantic_table" not in st.session_state or st.session_state.get("ac_semantic_table") not in _business_tables:
+                _fallback = st.session_state.get("ac_last_created")
+                st.session_state["ac_semantic_table"] = _fallback if _fallback in _business_tables else _business_tables[0]
+            ac_sem_table = st.selectbox("选择要配置语义的数据表", _business_tables, key="ac_semantic_table")
+            _domains_now = list_semantic_domains()
+            _base_hits = [d for d in _domains_now if d["table"] == ac_sem_table and d["source"] == "基础内置"]
+            if _base_hits:
+                notice("info", "该表由基础语义领域覆盖", "基础领域：" + "、".join(f"{d['domain_id']}（{d['label']}）" for d in _base_hits), "基础语义随项目维护；本页只维护“扩展 YAML”领域。请选择新接入的表，或选择 vehicle_usage 等扩展领域。")
+            else:
+                _existing = semantic_config_for_table(ac_sem_table)
+                if st.session_state.get("ac_semantic_loaded_table") != ac_sem_table:
+                    st.session_state["ac_semantic_yaml"] = _existing["yaml_text"] if _existing else ""
+                    st.session_state["ac_semantic_loaded_table"] = ac_sem_table
+                if _existing:
+                    _sem_meta = next((d for d in _domains_now if d["domain_id"] == _existing["domain_id"]), None)
+                    st.caption(f"当前扩展领域：{_existing['domain_id']}（{_existing['label']}）" + (f"　·　版本 v{_sem_meta['version']}　·　最近更新 {_sem_meta['updated_at']}" if _sem_meta else ""))
+                else:
+                    st.caption("该表尚未发布扩展语义领域；可生成草稿后人工核对并发布。")
+                if st.button("生成语义草稿", key="ac_gen_semantic"):
+                    try:
+                        with loading_state("正在根据字段类型、唯一性与说明生成语义草稿…"):
+                            _draft = suggest_semantic_draft(ac_sem_table, domain_id=_existing["domain_id"] if _existing else ac_sem_table)
+                    except Exception as exc:
+                        notice("error", "语义草稿未生成", friendly_error_text(exc, "无法生成语义草稿，请稍后重试。"), "也可以手动填写 YAML；YAML 只支持扩展领域，不覆盖基础领域。")
+                        technical_detail(exc)
+                    else:
+                        st.session_state["ac_semantic_yaml"] = _draft
+                        notice("success", "语义草稿已生成", "已根据字段类型、唯一性和字段说明生成草稿并填入下方编辑框。", "草稿不会自动进入指标口径；请核对标签、表达式、维度和口径后点击“保存并发布语义配置”。")
+                _sem_yaml = st.text_area("语义配置 YAML（可编辑）", key="ac_semantic_yaml", height=430)
+                with st.expander("语义 YAML 编写说明"):
+                    st.markdown("- `domains.<domain_id>.table` 必须是当前存在的表；`metrics` 至少 1 个；`dimensions`/`filters` 可为空。\n- 每个条目的 `expr` 是 DuckDB 表达式；保存前会逐条在表上试执行，且会经过只读 SQL 安全校验。\n- 基础内置领域 `benefit`、`procurement` 不能在扩展中覆盖；`vehicle` 已是扩展领域，可在本页编辑。\n- 保存后新领域会立即被语义层加载；问题可用“按指标口径查询”试跑，例如“各部门的预算合计是多少”。")
+                _sem_err = None
+                if st.button("校验语义配置", key="ac_validate_semantic"):
+                    try:
+                        _v_ids = domain_ids_in_yaml(_sem_yaml)
+                        _vres = validate_semantic_yaml(_sem_yaml, domain_id=_v_ids[0] if len(_v_ids) == 1 else None, table_name=ac_sem_table)
+                    except Exception as exc:
+                        _sem_err = exc
+                        notice("error", "语义配置未通过校验", friendly_error_text(exc, "YAML 或指标表达式未通过校验，请检查后重试。"), "请根据提示修改 YAML；只有校验通过的配置才允许发布。")
+                        technical_detail(exc)
+                    else:
+                        _warn = ("　提示：" + "；".join(_vres.get("warnings") or [])) if _vres.get("warnings") else ""
+                        notice("success", "语义配置校验通过", f"共 {len(_vres['domains'])} 个领域；" + "、".join(f"{d['domain_id']}（{d['metrics']} 指标 / {d['dimensions']} 维度 / {d['filters']} 筛选）" for d in _vres["domains"]) + "。", "表达式已在当前数据表上试执行；仍请人工核对业务口径。" + _warn)
+                _sem_confirm = st.checkbox("我确认发布该语义配置；发布后它会立即进入“按指标口径查询/智能问答”", key=f"ac_sem_confirm_{ac_sem_table}")
+                _sem_reason = st.text_input("变更说明（可选）", key=f"ac_sem_reason_{ac_sem_table}", placeholder="例如：首次为项目预算配置指标口径")
+                if st.button("保存并发布语义配置", type="primary", disabled=not _sem_confirm, key=f"ac_sem_save_{ac_sem_table}"):
+                    try:
+                        _domain_ids = domain_ids_in_yaml(_sem_yaml)
+                        if len(_domain_ids) != 1:
+                            raise ValueError("界面发布只支持一个领域；请在 YAML 的 domains 下只保留一个领域。")
+                        _domain_id = _domain_ids[0]
+                        with loading_state("正在校验并发布语义配置并刷新语义层…"):
+                            _sres = save_semantic_extension(_sem_yaml, _domain_id, operator or "系统管理员", _sem_reason)
+                    except Exception as exc:
+                        notice("error", "语义配置未发布", friendly_error_text(exc, "语义配置保存失败，请先修正校验问题后重试。"), "原语义层不会被修改；请根据提示修改 YAML 后重新校验。")
+                        technical_detail(exc)
+                    else:
+                        st.session_state["ac_flash"] = f"已发布语义领域 {_sres['domain_id']} v{_sres['version']}（{_sres['metrics']} 指标 / {_sres['dimensions']} 维度 / {_sres['filters']} 筛选）；现在可在数据问答中按指标口径查询。"
+                        st.session_state["ac_semantic_loaded_table"] = None
+                        log_activity("数据接入", "发布语义配置", "成功", f"{_sres['domain_id']} v{_sres['version']}")
+                        st.rerun()
+                if _existing:
+                    _hist = semantic_history(_existing["domain_id"])
+                    if _hist:
+                        with st.expander(f"历史版本（{len(_hist)} 个旧版本）"):
+                            for _h in _hist[:8]:
+                                st.caption(f"v{_h['version']} · 归档于 data/semantic/versions/{_existing['domain_id']}/v{_h['version']}.yaml")
+                            st.caption("当前页面不提供一键回滚；可将旧版本 YAML 粘贴到编辑框，校验后重新发布。")
+
+            st.markdown("### 当前语义领域")
+            st.dataframe(pd.DataFrame([
+                {
+                    "领域": d["domain_id"], "名称": d["label"], "数据表": d["table"],
+                    "来源": d["source"], "指标": d["metrics"], "维度": d["dimensions"], "筛选": d["filters"],
+                    "版本": f"v{d['version']}" if d["editable"] else "基础", "最近更新": (d.get("updated_at") or "—")[:16],
+                } for d in list_semantic_domains()
+            ]), width="stretch", hide_index=True)
+            st.caption("基础内置领域（benefit、procurement）随项目配置维护；扩展 YAML（vehicle 及新表领域）可在本页生成、编辑与发布。已发布领域会立即被智能问数和指标口径查询加载。")
 
 # ----------------------------------------------------------------------------
 # 内容管理
@@ -2038,7 +2447,7 @@ elif nav == "使用帮助":
         "#### 快速上手\n"
         "1. 在左侧“模型选择”选择服务模式：自动（本地优先）、本地 Ollama、DeepSeek API 或离线模式。\n"
         "2. 从功能导航进入“法规检索 / 数据问答 / 文书起草 / 线索核查”完成业务操作。\n"
-        "3. 在“数据资产”查看数据目录、接入新表；在“内容管理”维护法规内容；在“规则配置”维护线索核查规则。\n"
+        "3. 在“数据资产”查看数据目录；在“数据接入”上传新表、确认关联关系、生成并发布语义配置；在“内容管理”维护法规内容；在“规则配置”维护线索核查规则。\n"
         "4. 遇到操作问题，可查阅下方常见问题或下载《用户使用手册》。"
     )
     st.markdown("#### 用户使用手册")
@@ -2063,7 +2472,7 @@ elif nav == "使用帮助":
         "- **模型暂时不可用**：在左侧“模型选择”切换至“离线模式”；基础检索、预置查询和标准模板仍可使用。\n"
         "- **数据问答查不到结果**：可先尝试“常用问题”，或换一种更具体的问法；法规条文请使用“法规检索”。\n"
         "- **最近新增/修改的法规条文**：请确认已在“内容管理”中发布新增或修改记录，再在“数据问答”中查询。\n"
-        "- **如何新增数据表**：进入“数据资产”，在“新增数据表”区域完成质检、接入与查询验证。\n"
+        "- **如何新增数据表**：进入“数据接入”，上传 CSV（或使用示例 CSV）→ 创建并登记 → 关联关系 → 语义配置；原“数据资产”中的公务用车接入为内置资产流程。\n"
         "- **如何新增/修改法条**：进入“内容管理”，选择“新增法规 / 新增法条 / 修改法条”。\n"
         "- **右上角“更多”菜单能做什么**：重新加载本页、使用帮助、下载用户使用手册（PDF）。\n"
         "- **需要录屏时怎么办**：系统不内置录屏入口，请使用操作系统自带录屏工具（macOS 可用 Shift+Command+5 或 QuickTime Player）。\n"
@@ -2074,7 +2483,9 @@ elif nav == "使用帮助":
         "- **为什么进入“线索核查”没有显示结果**：系统默认不自动执行规则；点击“开始筛查”后才显示命中概览、明细与核查提示，避免等待和展示旧结果。\n"
         "- **修改规则后什么时候生效**：在“规则配置”保存后立即生效；回到“线索核查”点击“开始筛查”，旧结果会自动清空并以最新启用规则重算。\n"
         "- **内置规则可以修改吗**：内置规则可停用，不支持直接改 SQL；可在“新增规则”中复制其 SQL，或用模型根据当前全库结构生成 SQL 后另存为自定义规则。\n"
-        "- **规则 SQL 怎么来**：在“规则配置 → 新增规则”中，可点击“用模型生成 SQL（实验）”；系统会实时读取当前全部表结构生成 SQL 草稿，请核对、试跑并人工确认后再保存。"
+        "- **规则 SQL 怎么来**：在“规则配置 → 新增规则”中，可点击“用模型生成 SQL（实验）”；系统会实时读取当前全部表结构生成 SQL 草稿，请核对、试跑并人工确认后再保存。\n"
+        "- **新增表后关联关系会自动创建吗**：表结构会自动进入实时 Schema；同名字段会给出候选。管理员在“数据接入 → 关联关系”点击扫描、核对并确认后，才写入关系注册表并进入全库 SQL 提示。\n"
+        "- **新增表怎么进入指标口径**：在“数据接入 → 语义配置”选择该表，点击“生成语义草稿”，核对/修改 YAML 后点“校验语义配置”，再勾选并“保存并发布语义配置”；发布后下一问即可按指标口径查询。"
     )
     st.caption("管理员可查阅项目 documents/技术方案与架构设计.md，了解系统架构、模型与数据接口及部署要求。")
 

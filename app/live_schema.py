@@ -37,7 +37,9 @@ _PREFERRED_ORDER = [
 _EXTRA_JOIN_KEYS = {"bank_account"}
 # Internal rule-management tables remain readable, but are not used for same-name join inference
 # (otherwise generic keys like change_id would falsely link rule versions with regulation changes).
-_RELATION_EXCLUDE_TABLES = {"anomaly_rules", "anomaly_rule_versions"}
+_RELATION_EXCLUDE_TABLES = {
+    "anomaly_rules", "anomaly_rule_versions", "schema_relations", "semantic_configs",
+}
 
 
 def _read_table_descriptions(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
@@ -61,9 +63,12 @@ def _read_table_descriptions(con: duckdb.DuckDBPyConnection) -> dict[str, str]:
 def load_live_schema(db_path: str | Path | None = None) -> dict[str, Any]:
     """读取当前数据库全部表/视图的实时结构。
 
-    Returns a dict with: generated_at, table_count, signature, tables, relationships.
+    Returns a dict with: generated_at, table_count, signature, tables, relationships,
+    confirmed_relations.
+
     `relationships` contains same-name *_id / bank_account columns shared by multiple objects;
-    these are inferred candidates, not database-enforced foreign keys.
+    these are inferred candidates, not database-enforced foreign keys. `confirmed_relations`
+    comes from the admin-reviewed `schema_relations` registry; it takes precedence in prompts.
     """
     path = Path(db_path or DB_PATH)
     con = duckdb.connect(str(path), read_only=True)
@@ -122,6 +127,28 @@ def load_live_schema(db_path: str | Path | None = None) -> dict[str, Any]:
                 except Exception:
                     distinct_n = -1
                 relation_stats.setdefault(col, {})[key] = (row_counts.get(tname, -1), distinct_n)
+
+        confirmed_relations: list[dict[str, Any]] = []
+        try:
+            rows = con.execute(
+                "SELECT relation_id, left_table, left_column, right_table, right_column, "
+                "relation_type, description, source, confidence, evidence "
+                "FROM schema_relations WHERE enabled ORDER BY relation_id"
+            ).fetchall()
+            _available = {
+                n: {c["name"] for c in cols_by_table.get(n, [])} for n in names
+            }
+            for row in rows:
+                rid, lt, lc, rt, rc, rtype, desc, source, conf, evidence = row
+                if lt in _available and lc in _available[lt] and rt in _available and rc in _available[rt]:
+                    confirmed_relations.append({
+                        "relation_id": str(rid), "left_table": str(lt), "left_column": str(lc),
+                        "right_table": str(rt), "right_column": str(rc), "relation_type": str(rtype),
+                        "description": str(desc or ""), "source": str(source or ""),
+                        "confidence": float(conf or 0), "evidence": str(evidence or ""),
+                    })
+        except Exception:
+            confirmed_relations = []
     finally:
         con.close()
 
@@ -164,6 +191,7 @@ def load_live_schema(db_path: str | Path | None = None) -> dict[str, Any]:
         "signature": signature,
         "tables": tables,
         "relationships": relationships,
+        "confirmed_relations": confirmed_relations,
     }
 
 
@@ -180,9 +208,21 @@ def render_schema_text(meta: dict[str, Any]) -> str:
         lines.append(f"{i}. {table['name']}（{kind}{desc}{row_text}）")
         if table["columns"]:
             lines.append("   字段：" + "、".join(f"{c['name']} {c['type']}" for c in table["columns"]))
+    confirmed = meta.get("confirmed_relations") or []
+    if confirmed:
+        lines.append("")
+        lines.append("管理员已确认的关联关系（来自关系注册表；请优先按这些字段做 JOIN）：")
+        for rel in confirmed:
+            desc = f"；说明：{rel['description']}" if rel.get("description") else ""
+            ev = f"；依据：{rel['evidence']}" if rel.get("evidence") else ""
+            lines.append(
+                f"- {rel['left_table']}.{rel['left_column']} → {rel['right_table']}.{rel['right_column']}"
+                f"（{rel['relation_type']}，已确认{ev}{desc}）"
+            )
+        lines.append("提示：已确认关系也要注意粒度；N:1 / N:M 连接会放大行数，聚合前先确认基数。")
     if meta["relationships"]:
         lines.append("")
-        lines.append("可参考的同名字段关联（系统按当前结构自动推断，不一定是数据库外键约束；请结合语义确认后使用）：")
+        lines.append("可参考的同名字段关联（系统按当前结构自动推断，不一定是数据库外键约束；请结合语义确认后使用；如与“已确认关联”冲突，以已确认关联为准）：")
         for rel in meta["relationships"]:
             refs = []
             for r in rel["refs"]:

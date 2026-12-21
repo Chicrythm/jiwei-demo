@@ -167,9 +167,9 @@ VEHICLE_EXAMPLES: list[tuple[str, dict[str, Any]]] = [
 PLAN_RULES = """
 规则（必须遵守）：
 1. 只输出一个 JSON 对象，不要解释、不要 Markdown 代码围栏。
-2. domain 必须来自可用语义层中已声明的 domain（benefit / procurement / vehicle）；metrics 至少选 1 个；dimensions 可以为空数组。
+2. domain 必须来自“可用语义层”中已声明的 domain；metrics 至少选 1 个；dimensions 可以为空数组。
 3. metrics / dimensions / filters 的 key 只能使用语义层中该 domain 下声明的 ID，禁止自造字段或 SQL。
-4. 问“各村 / 各补贴项目 / 各月”时，分别设置 dimensions 为 village / project / month；问“各省 / 各阶段 / 各行业 / 各类型”时，设置 province / phase / industry / it_type。
+4. 问“各村 / 各补贴项目 / 各月”时，分别设置 dimensions 为 village / project / month；问“各省 / 各阶段 / 各行业 / 各类型”时，设置 province / phase / industry / it_type。以上为常见领域示例；新增领域按其语义层中已声明的 ID 使用。
 5. “死亡后仍领取”使用 deceased_payment_count、deceased_amount 或 deceased_person_count；“笔数/人次”用 payment_count；“人数”用 person_count；“平均”用 avg_amount / avg_budget_wan。
 6. 问“合计/总数/是多少”时通常不加 dimensions；问“最高/排名/前N”时才给 sort 和 limit（limit 只能是 1–200 的整数）。
 7. 普通问题不要自动加 limit（尤其不要默认 limit=10）；只有问题明确要求“前N/最高N/最低N/排名”时才写 limit 和 sort。
@@ -195,6 +195,28 @@ def build_plan_messages(question: str, layer: dict[str, Any]) -> list[dict[str, 
             "domains": {k: v for k, v in layer.get("domains", {}).items() if k != "vehicle"},
         }
         examples_to_use = FEWSHOT_EXAMPLES
+    # Extension domains (added via 数据接入 → 语义配置) get small auto examples so the
+    # planner can see their metric/dimension IDs in a concrete QueryPlan shape.
+    _base_ids = {"benefit", "procurement", "vehicle"}
+    for _did, _dom in (prompt_layer.get("domains") or {}).items():
+        if _did in _base_ids or not isinstance(_dom, dict):
+            continue
+        _metrics = _dom.get("metrics") or {}
+        _dims = _dom.get("dimensions") or {}
+        if not _metrics:
+            continue
+        _mid = next(iter(_metrics))
+        _mlabel = str(_metrics[_mid].get("label") or _mid)
+        if _dims:
+            _did_dim = next(iter(_dims))
+            _dlabel = str(_dims[_did_dim].get("label") or _did_dim)
+            examples_to_use = list(examples_to_use) + [
+                (f"各{_dlabel}的{_mlabel}", {"domain": _did, "metrics": [_mid], "dimensions": [_did_dim], "filters": {}}),
+            ]
+        else:
+            examples_to_use = list(examples_to_use) + [
+                (f"{_mlabel}是多少", {"domain": _did, "metrics": [_mid], "dimensions": [], "filters": {}}),
+            ]
     examples = "\n\n".join(
         f"问题：{q}\nJSON：{json.dumps(canonical_plan(p), ensure_ascii=False)}"
         for q, p in examples_to_use
